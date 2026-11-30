@@ -1,0 +1,94 @@
+# Build Log
+
+## Project
+
+Social Media Studio turns stored Markdown articles into platform drafts that a person reviews and schedules for publishing. The implementation uses Python, FastAPI, SQLite, two local mock publishers, and a Mastodon adapter.
+
+## AI assistance
+
+I used Codex throughout development to help break the capstone into steps, design the application structure, draft code, investigate errors, and prepare documentation. AI assistance covered a substantial part of the implementation.
+
+Codex helped with the following work.
+
+- Designing platform constraint profiles and the publisher interface.
+- Implementing ingestion, template generation, review, editing, and scheduling.
+- Separating HTTP routes, services, repositories, and publisher adapters.
+- Implementing stable idempotency keys, transactional job claiming, leases, attempt history, and bounded retries.
+- Adding a Mastodon adapter with simulated HTTP tests and environment-based configuration.
+- Saving adapter selection per job so retries retain the chosen adapter.
+- Writing tests, sample-data scripts, a credential-check script, and a combined API and worker launcher.
+- Expanding and updating the README.
+
+Much of the code was supplied through chat instructions that I applied locally. Codex also edited workspace files directly when requested, including route refactors, worker and retry changes, regression tests, and documentation.
+
+Campaign text generation currently uses templates and stored source text.
+
+## Corrections during development
+
+### Package and route refactoring
+
+Moving the Python modules into the `app` package required changing imports to their new locations. A remaining `from profiles import PROFILES` caused an import failure and was changed to `from app.profiles import PROFILES`.
+
+Moving the SQLite path into `app/database.py` left a `Path` reference in `app/main.py`. Removing that old assignment resolved the undefined-name warning.
+
+Moving endpoints into routers required changing `@app` decorators to `@router`, updating imports, and replacing calls between routers with a shared post lookup service. A leftover unreachable `return post` was also removed.
+
+After an earlier route-edit confirmation, a follow-up inspection found that the working file still contained the old endpoints. Codex reapplied the change and checked the saved Git diff and application imports.
+
+### PowerShell commands
+
+An AI-proposed multiline Python command using `python -c` failed under Windows PowerShell 5.1 because the quotes were lost during argument passing. Piping the script into `python -` resolved the issue.
+
+### Scheduling and process checks
+
+Publish-history checks initially happened before a job's scheduled time. The saved UTC timestamp confirmed that the job was still pending. After the scheduled time, job 3 completed successfully and its mock preview was retrieved.
+
+An initial shutdown check found a process still listening on port 8000. After identifying and stopping the listener, a fresh combined-launcher cycle was tested. Pressing `Ctrl+C` then closed port 8000 and left no matching worker process.
+
+## Verification performed
+
+I ran the application commands locally, shared their output during development, and reran tests after changes.
+
+The latest reported automated run passed all 33 tests. The suite includes checks for the following behavior.
+
+- Rejecting blank articles and invalid generated batches.
+- Saving generated drafts from stored articles.
+- Configuration precedence and publisher selection.
+- Mastodon request formatting and simulated HTTP failures.
+- Parsing retry delays and enforcing retry limits.
+- Preventing early retry claims and stale-worker completion.
+- Recovering after provider acceptance and an abrupt child-process exit.
+- Preserving a scheduled job's adapter after configuration changes.
+
+Manual API checks covered ingestion, retrieval, draft generation, approval, rejection, editing, scheduling, mock previews, and publish history. Editing approved text returned it to draft. Scheduling unapproved text and editing scheduled text produced workflow errors.
+
+Repeated mock publish calls returned the same publication ID. Reusing an idempotency key with changed text raised an error. The recovery tests checked that interrupted work produced one mock publication and one successful attempt.
+
+The seed command created a sample article and three drafts. The combined launcher was checked for API startup, worker startup, and shutdown.
+
+Configuration-based adapter switching was demonstrated by scheduling Mastodon-style variant 24 with the `mock_x` adapter. Job 3 published successfully, and `/mock-publications/5` showed the stored Mock X publication.
+
+## Fresh-clone verification
+
+Verified setup from a fresh clone of the public repository in a temporary folder using Windows PowerShell 5.1 and a new virtual environment.
+
+- Installed dependencies from `requirements.txt` successfully.
+- Passed all 33 automated tests in the fresh environment.
+- Created sample article 1 and three draft variants with `scripts.seed`.
+- Started the API and worker together with `scripts.run`.
+- Loaded `/docs` and `/openapi.json`, with both requests returning HTTP 200.
+- Stopped the launcher with `Ctrl+C`. The worker reported that it stopped, and the port 8000 connection check returned `False`.
+
+An existing Uvicorn reload process initially occupied port 8000 and prevented the fresh clone from starting. Inspection identified a surviving multiprocessing child from the original checkout. After that child was stopped and the listener check returned no rows, the fresh-clone launcher started successfully.
+
+## Implementation decisions
+
+- Template generation keeps text generation deterministic and free of model API costs.
+- SQLite stores source articles, drafts, job snapshots, selected adapters, leases, retries, and publishing attempts.
+- The current retry policy allows five total attempts within 30 minutes of the first attempt, including interrupted attempts.
+- Mock adapters enforce uniqueness per platform and idempotency key. The Mastodon adapter sends the job's persisted key to the provider.
+- Mastodon posts currently use followers-only visibility.
+
+## Real platform verification
+
+At the latest account check reported in this chat, the Mastodon account was awaiting staff approval. The adapter has offline HTTP tests. Real credential verification and a successful scheduled Mastodon publish still require completion and a follow-up log entry.
