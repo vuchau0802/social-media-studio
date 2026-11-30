@@ -1,16 +1,38 @@
-from multiprocessing.dummy import connection
+import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
+from dotenv import dotenv_values
 
-DB_PATH = Path(__file__).resolve().parent.parent / "studio.db"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DB_PATH = Path(
+    os.environ.get("STUDIO_DB_PATH")
+    or dotenv_values(PROJECT_ROOT / ".env").get("STUDIO_DB_PATH")
+    or "studio.db"
+)
+DB_PATH = (PROJECT_ROOT / DB_PATH).resolve()
+
+
+def begin_immediate(connection):
+    for attempt in range(3):
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            return
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+            if code not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} or attempt == 2:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 @contextmanager
 def connect_db():
     connection = sqlite3.connect(DB_PATH)
     try:
+        connection.execute("PRAGMA busy_timeout = 5000")
         connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA journal_mode = WAL")
         yield connection
     finally:
         connection.close()
@@ -18,6 +40,7 @@ def connect_db():
 def init_db():
     with connect_db() as connection:
         with connection:
+            begin_immediate(connection)
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS posts (
                     id INTEGER PRIMARY KEY,
@@ -73,6 +96,25 @@ def init_db():
                 )
             """)
 
+            attempt_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(publish_attempts)")
+            }
+            if "dispatch_started_at" not in attempt_columns:
+                connection.execute(
+                    "ALTER TABLE publish_attempts ADD COLUMN dispatch_started_at TEXT"
+                )
+                # Older unfinished attempts have an unknown dispatch boundary.
+                connection.execute(
+                    """
+                    UPDATE publish_attempts SET dispatch_started_at = started_at
+                    WHERE outcome = 'started'
+                    """
+                )
+            if "failure_kind" not in attempt_columns:
+                connection.execute(
+                    "ALTER TABLE publish_attempts ADD COLUMN failure_kind TEXT"
+                )
+
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS idx_publish_jobs_due
                 ON publish_jobs (status, scheduled_at)
@@ -109,9 +151,30 @@ def init_db():
                 )
             """)
 
+            retry_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(job_retry_state)")
+            }
+            if "safe_to_retry" not in retry_columns:
+                connection.execute(
+                    """
+                    ALTER TABLE job_retry_state
+                    ADD COLUMN safe_to_retry INTEGER NOT NULL DEFAULT 0
+                    """
+                )
+
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS job_publishers (
                     job_id INTEGER PRIMARY KEY REFERENCES publish_jobs(id),
                     adapter TEXT NOT NULL
+                )
+            """)
+
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS job_reconciliations (
+                    job_id INTEGER PRIMARY KEY REFERENCES publish_jobs(id),
+                    resolution TEXT NOT NULL,
+                    resolved_at TEXT NOT NULL,
+                    provider_post_id TEXT,
+                    url TEXT
                 )
             """)

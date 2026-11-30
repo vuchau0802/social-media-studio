@@ -99,7 +99,7 @@ class WorkerRecoveryTests(unittest.TestCase):
             datetime.fromisoformat(retry_at),
             after + timedelta(seconds=45),
         )
-        self.assertEqual(attempts, [("failed", "RetryablePublishError")])
+        self.assertEqual(attempts, [("failed", "RetryablePublishError: Rate limited.")])
         self.assertEqual(lease_count, 0)
 
     def test_saved_retry_recovers_with_same_key_and_clears_retry_state(self):

@@ -1,7 +1,11 @@
-from fastapi import APIRouter, HTTPException
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query
 
 from app.repositories.history import list_publish_history
 from app.repositories.mock_publications import find_publication
+from app.repositories.jobs import reconcile_job
+from app.schemas import JobReconciliation
 
 router = APIRouter(tags=["publishing"])
 
@@ -20,5 +24,28 @@ def get_mock_publication(publication_id: int):
 
 
 @router.get("/publish-history")
-def get_publish_history():
-    return list_publish_history()
+def get_publish_history(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    job_id: int | None = Query(default=None, gt=0),
+    outcome: Literal["started", "success", "failed", "interrupted"] | None = None,
+    platform: Literal["mock_x", "mock_linkedin", "mastodon"] | None = None,
+):
+    return list_publish_history(
+        limit=limit, offset=offset, job_id=job_id, outcome=outcome, platform=platform,
+    )
+
+
+@router.post("/publish-jobs/{job_id}/reconcile")
+def reconcile_publish_job(job_id: int, body: JobReconciliation):
+    try:
+        return reconcile_job(
+            job_id, body.resolution, body.provider_post_id,
+            str(body.url) if body.url else None,
+        )
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error

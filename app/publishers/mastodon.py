@@ -1,7 +1,9 @@
 import httpx
 
 from app.publishers.base import PublishResult
-from app.publishers.errors import RetryablePublishError
+from app.publishers.errors import (
+    AmbiguousPublishError, ConfigurationError, PublishError, RetryablePublishError,
+)
 from app.publishers.retry import retry_delay
 
 class MastodonPublisher:
@@ -34,31 +36,49 @@ class MastodonPublisher:
                         "visibility": "private",
                     },
                 )
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            raise RetryablePublishError(
+                "Mastodon connection failed before dispatch.", failure_kind="infrastructure",
+            ) from None
         except httpx.RequestError:
-            raise RetryablePublishError("Mastodon request failed.") from None
+            raise AmbiguousPublishError("Connection lost during Mastodon dispatch.") from None
 
-        if response.status_code == 429 or 500 <= response.status_code < 600:
+        if response.status_code == 429:
             raise RetryablePublishError(
                 f"Mastodon returned HTTP {response.status_code}.",
                 retry_after_seconds=retry_delay(response.headers),
+                status_code=response.status_code,
+            )
+
+        if response.status_code in {401, 403}:
+            raise ConfigurationError(
+                f"Mastodon returned HTTP {response.status_code}.",
+                status_code=response.status_code,
+            )
+
+        if 500 <= response.status_code < 600:
+            raise AmbiguousPublishError(
+                "Mastodon returned a server error after dispatch.",
+                status_code=response.status_code,
             )
 
         if response.status_code != 200:
-            raise RuntimeError(
-                f"Mastodon returned HTTP {response.status_code}."
+            raise PublishError(
+                f"Mastodon returned HTTP {response.status_code}.",
+                status_code=response.status_code,
             )
 
         try:
             data = response.json()
         except ValueError:
-            raise RuntimeError("Mastodon returned invalid JSON.") from None
+            raise AmbiguousPublishError("Mastodon returned invalid JSON after dispatch.") from None
 
         if (
             not isinstance(data, dict)
             or not isinstance(data.get("id"), str)
             or not isinstance(data.get("url"), str)
         ):
-            raise RuntimeError("Mastodon response is missing post details.")
+            raise AmbiguousPublishError("Mastodon response is missing post details after dispatch.")
 
         return PublishResult(
             post_id=data["id"],

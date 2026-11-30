@@ -1,7 +1,8 @@
 import sqlite3
+from datetime import datetime, timezone
 from uuid import uuid4
 
-from app.database import connect_db
+from app.database import begin_immediate, connect_db
 from app.config import resolve_publisher
 
 def insert_job(variant_id: int, scheduled_at: str) -> dict:
@@ -9,7 +10,7 @@ def insert_job(variant_id: int, scheduled_at: str) -> dict:
         connection.row_factory = sqlite3.Row
 
         with connection:
-            connection.execute("BEGIN IMMEDIATE")
+            begin_immediate(connection)
 
             variant = connection.execute(
                 "SELECT * FROM variants WHERE id = ?",
@@ -21,6 +22,18 @@ def insert_job(variant_id: int, scheduled_at: str) -> dict:
 
             if variant["status"] != "approved":
                 raise RuntimeError("Only approved variants can be scheduled.")
+
+            unresolved = connection.execute(
+                """
+                SELECT id FROM publish_jobs
+                WHERE variant_id = ?
+                  AND status IN ('failed', 'needs_reconciliation', 'blocked_configuration')
+                LIMIT 1
+                """,
+                (variant_id,),
+            ).fetchone()
+            if unresolved is not None:
+                raise RuntimeError("Reconcile the existing failed or blocked job before scheduling again.")
 
             inserted = connection.execute(
                 """
@@ -68,3 +81,75 @@ def insert_job(variant_id: int, scheduled_at: str) -> dict:
             ).fetchone()[0]
 
             return {**dict(job), "adapter": saved_adapter}
+
+
+def reconcile_job(
+    job_id: int, resolution: str,
+    provider_post_id: str | None = None, url: str | None = None,
+) -> dict:
+    if resolution not in {"published", "not_published"}:
+        raise ValueError("Invalid reconciliation resolution.")
+    if resolution == "published" and (not provider_post_id or not url):
+        raise ValueError("Published reconciliation requires a provider post ID and URL.")
+    if resolution == "not_published" and (provider_post_id or url):
+        raise ValueError("A not_published resolution must omit published post details.")
+
+    with connect_db() as connection:
+        connection.row_factory = sqlite3.Row
+        with connection:
+            begin_immediate(connection)
+            job = connection.execute(
+                "SELECT * FROM publish_jobs WHERE id = ?", (job_id,),
+            ).fetchone()
+            if job is None:
+                raise LookupError("Publish job not found.")
+
+            previous = connection.execute(
+                "SELECT * FROM job_reconciliations WHERE job_id = ?", (job_id,),
+            ).fetchone()
+            if previous is not None:
+                if (previous["resolution"], previous["provider_post_id"], previous["url"]) != (
+                    resolution, provider_post_id, url,
+                ):
+                    raise RuntimeError("This job already has a different reconciliation.")
+                return dict(previous)
+
+            if job["status"] not in {"failed", "needs_reconciliation", "blocked_configuration"}:
+                raise RuntimeError("Only failed, blocked, or ambiguous jobs can be reconciled.")
+
+            now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            if resolution == "published":
+                attempt = connection.execute(
+                    "SELECT id FROM publish_attempts WHERE job_id = ? ORDER BY id DESC LIMIT 1",
+                    (job_id,),
+                ).fetchone()
+                if attempt is None:
+                    raise RuntimeError("No publish attempt is available to reconcile.")
+                connection.execute(
+                    """
+                    UPDATE publish_attempts
+                    SET outcome = 'success', finished_at = ?, provider_post_id = ?, url = ?
+                    WHERE id = ?
+                    """,
+                    (now, provider_post_id, url, attempt["id"]),
+                )
+                connection.execute(
+                    "UPDATE variants SET status = 'published' WHERE id = ?",
+                    (job["variant_id"],),
+                )
+
+            status = "published" if resolution == "published" else "reconciled"
+            connection.execute("UPDATE publish_jobs SET status = ? WHERE id = ?", (status, job_id))
+            connection.execute("DELETE FROM job_leases WHERE job_id = ?", (job_id,))
+            connection.execute("DELETE FROM job_retry_state WHERE job_id = ?", (job_id,))
+            connection.execute(
+                """
+                INSERT INTO job_reconciliations (
+                    job_id, resolution, resolved_at, provider_post_id, url
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (job_id, resolution, now, provider_post_id, url),
+            )
+            return dict(connection.execute(
+                "SELECT * FROM job_reconciliations WHERE job_id = ?", (job_id,),
+            ).fetchone())

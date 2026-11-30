@@ -1,5 +1,6 @@
 from app.config import load_mastodon_settings
 from app.publishers.base import SocialPublisher
+from app.publishers.errors import ConfigurationError
 from app.publishers.mastodon import MastodonPublisher
 from app.publishers.mock import MockLinkedInPublisher, MockXPublisher
 
@@ -20,6 +21,6 @@ def get_publisher(platform: str) -> SocialPublisher:
         )
 
     if platform not in PUBLISHERS:
-        raise ValueError(f"No publisher configured for {platform}.")
+        raise ConfigurationError(f"No publisher configured for {platform}.")
 
     return PUBLISHERS[platform]

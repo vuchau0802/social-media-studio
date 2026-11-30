@@ -4,7 +4,7 @@ from urllib.parse import parse_qs
 import httpx
 
 from app.publishers.mastodon import MastodonPublisher
-from app.publishers.errors import RetryablePublishError
+from app.publishers.errors import ConfigurationError, RetryablePublishError
 
 class MastodonPublisherTests(unittest.TestCase):
     def test_publish_sends_credentials_text_and_stable_key(self):
@@ -73,7 +73,7 @@ class MastodonPublisherTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(
-            RuntimeError,
+            ConfigurationError,
             "Mastodon returned HTTP 401.",
         ):
             publisher.publish("Example article.", "test-slot-key")

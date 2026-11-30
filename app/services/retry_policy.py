@@ -14,6 +14,7 @@ def next_retry_at(
     attempt_count: int,
     requested_delay: int,
     now: datetime | None = None,
+    safe_to_retry: bool = False,
 ) -> datetime:
     now = now or datetime.now(timezone.utc)
 
@@ -29,9 +30,12 @@ def next_retry_at(
     deadline = first_started_at + RETRY_WINDOW
     remaining_seconds = (deadline - now).total_seconds()
 
-    if delay_seconds >= remaining_seconds:
+    if not safe_to_retry and delay_seconds >= remaining_seconds:
         raise RetryLimitExceeded(
             "Retry window exceeded. Reconcile before publishing again."
         )
 
-    return now + timedelta(seconds=delay_seconds)
+    try:
+        return now + timedelta(seconds=delay_seconds)
+    except OverflowError:
+        raise RetryLimitExceeded("Retry delay exceeds the supported timestamp range.") from None

@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
+from app.publishers.errors import ConfigurationError
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
@@ -24,9 +25,15 @@ def load_mastodon_settings() -> MastodonSettings:
     access_token = (values.get("MASTODON_ACCESS_TOKEN") or "").strip()
 
     if not base_url or not access_token:
-        raise ValueError(
+        raise ConfigurationError(
             "MASTODON_BASE_URL and MASTODON_ACCESS_TOKEN are required."
         )
+
+    if access_token.lower() in {
+        "replace_with_mastodon_access_token", "replace_with_your_access_token",
+        "your_actual_access_token", "paste_your_actual_token_here",
+    }:
+        raise ConfigurationError("Replace the placeholder Mastodon access token.")
 
     parsed = urlsplit(base_url)
 
@@ -39,7 +46,7 @@ def load_mastodon_settings() -> MastodonSettings:
         or parsed.query
         or parsed.fragment
     ):
-        raise ValueError(
+        raise ConfigurationError(
             "MASTODON_BASE_URL must be an HTTPS server origin."
         )
 
@@ -52,7 +59,7 @@ def resolve_publisher(platform: str) -> str:
     supported = {"mock_x", "mock_linkedin", "mastodon"}
 
     if platform not in supported:
-        raise ValueError("Unknown platform.")
+        raise ConfigurationError("Unknown platform.")
 
     values = {
         **dotenv_values(ENV_PATH),
@@ -63,7 +70,7 @@ def resolve_publisher(platform: str) -> str:
     adapter = (values.get(variable) or platform).strip()
 
     if adapter not in supported:
-        raise ValueError(
+        raise ConfigurationError(
             f"{variable} must be mock_x, mock_linkedin, or mastodon."
         )
 
