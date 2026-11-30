@@ -91,4 +91,8 @@ An existing Uvicorn reload process initially occupied port 8000 and prevented th
 
 ## Real platform verification
 
-At the latest account check reported in this chat, the Mastodon account was awaiting staff approval. The adapter has offline HTTP tests. Real credential verification and a successful scheduled Mastodon publish still require completion and a follow-up log entry.
+On November 29, 2026, credentials were verified for `@chautrongvu` on `https://techhub.social`.
+
+Mastodon variant 27 was approved and scheduled as job 4, with `mastodon` saved as its adapter. The scheduled time was `2026-11-30T04:50:19.314943+00:00`, corresponding to November 29 at 10:50:19 PM Central.
+
+The worker published the message successfully. Publish history recorded attempt 4 with outcome `success`, job status `published`, and the live message URL. The post uses followers-only visibility. [Published message](https://techhub.social/@chautrongvu/117703587922969346)

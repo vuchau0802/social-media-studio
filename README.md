@@ -4,7 +4,7 @@ Social Media Studio turns a blog post into platform-specific drafts that a human
 
 ## Current status
 
-Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. The Mastodon adapter has offline HTTP tests. Live Mastodon credential verification and publishing are awaiting account approval.
+Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
 
 The current test suite contains 33 tests. The latest developer-run suite passed all 33.
 
@@ -163,7 +163,7 @@ Verify the account credentials with this command.
 
 The script prints the verified account name and server. Verification performs an account lookup. After successful verification, approve a `mastodon` variant and schedule it through the same API used for mock variants. The adapter currently publishes with followers-only visibility, represented by `private` in the Mastodon API.
 
-Live Mastodon verification and a real scheduled publish remain pending while account approval is outstanding.
+Live publishing was verified on November 29, 2026, with approved variant 27 scheduled as job 4. Publish history recorded a successful attempt and the live message URL. The verified post uses followers-only visibility. [View the scheduled Mastodon post](https://techhub.social/@chautrongvu/117703587922969346)
 
 ## Publisher selection
 
