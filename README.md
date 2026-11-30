@@ -6,7 +6,7 @@ Social Media Studio turns a blog post into platform-specific drafts that a human
 
 Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
 
-The current test suite contains 33 tests. The latest developer-run suite passed all 33.
+The current test suite contains 56 tests. The latest automated run passed all 56.
 
 The combined launcher has been manually verified on Windows. After `Ctrl+C`, port `8000` was closed and the worker process had exited.
 
@@ -43,7 +43,7 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-The API, seed script, and worker initialize the SQLite tables automatically. The database is stored at `studio.db` in the repository root.
+The API, seed script, and worker initialize and upgrade the SQLite tables automatically. The database defaults to `studio.db` in the repository root. Set `STUDIO_DB_PATH` in `.env` or the process environment to select another database. Relative paths resolve from the repository root. Connections use WAL mode, a 5-second busy timeout, and bounded retries when beginning an immediate transaction.
 
 ### Start the API and worker together
 
@@ -53,7 +53,11 @@ Run the following command from the repository root and leave the terminal open.
 .\.venv\Scripts\python.exe -m scripts.run
 ```
 
-The API and worker share one terminal. Press `Ctrl+C` in that terminal to stop both. If either child process exits, the launcher stops the other process.
+The API and worker share one terminal. Press `Ctrl+C` in that terminal to request cooperative shutdown. Active publishing attempts can finish before the worker exits. The launcher allows a 30-second grace period, then forces cleanup of an unresponsive process tree.
+
+When the worker exits unexpectedly, the API stays running and the launcher restarts the worker with backoff from 1 second up to 30 seconds. The backoff resets after 30 seconds of worker uptime. An API exit stops the launcher and its worker.
+
+To select another API port, use `python -m scripts.run --port 8001` with the project virtual environment's Python executable.
 
 Open [interactive API documentation](http://127.0.0.1:8000/docs) to inspect the endpoints and request schemas.
 
@@ -148,12 +152,12 @@ Fill in your server origin and application access token.
 
 ```dotenv
 MASTODON_BASE_URL=https://your-server.example
-MASTODON_ACCESS_TOKEN=your_actual_access_token
+MASTODON_ACCESS_TOKEN=REPLACE_WITH_MASTODON_ACCESS_TOKEN
 ```
 
 `MASTODON_BASE_URL` must be an HTTPS server origin. Process environment variables override `.env` values. Mock adapters can run while Mastodon credentials are unavailable. Credentials are read when the Mastodon adapter is selected.
 
-Keep the token in the ignored `.env` file. Commit placeholder values in `.env.example`.
+Replace the sentinel with your actual token in the ignored `.env` file. The configuration loader rejects the sentinel and common placeholder tokens. Commit placeholder values in `.env.example`.
 
 Verify the account credentials with this command.
 
@@ -192,12 +196,48 @@ Configuration-based switching was verified locally by scheduling a Mastodon-styl
 - A unique `(variant_id, scheduled_at)` constraint identifies each scheduled slot. Each job stores a snapshot of the approved text and platform plus a stable idempotency key.
 - Each scheduled job stores its selected publisher adapter. Configuration changes apply to newly scheduled jobs.
 - Mock publications enforce uniqueness per platform and key. Reusing a key with different text raises an error.
-- Workers claim jobs transactionally using 60-second leases. Expired claims can be recovered, and stale workers cannot record completion or schedule retries.
+- Workers claim jobs transactionally using 60-second leases. A durable marker records when dispatch starts. Interrupted mock publishes can recover using their stable keys. An interrupted Mastodon dispatch moves to `needs_reconciliation` before another provider call.
 - Each claimed attempt is stored with an outcome of `started`, `success`, `failed`, or `interrupted`. Successful completion updates the attempt, job, and variant in one transaction.
-- Retryable failures persist their next attempt time. The worker respects provider delay headers and exponential backoff. The original scheduled slot and key remain stable across retries.
-- Automatic publishing is limited to five total attempts within 30 minutes of the first attempt, including interrupted attempts. Jobs that exhaust either limit become `failed` and require reconciliation before another publish.
+- Definite rejections such as HTTP 429 and connection failures before sending persist their next retry time. The worker respects provider delay headers and exponential backoff. Valid long delays for definite rejections can extend beyond 30 minutes. The original scheduled slot and key remain stable across retries.
+- Configuration failures, including missing credentials and HTTP 401/403, move jobs to `blocked_configuration`. The worker checks again after a delay. Configuration and pre-send infrastructure failures are excluded from the provider-attempt budget.
+- Provider attempts are limited to five. Other recoverable interrupted work retains the 30-minute window. Failed jobs require reconciliation before scheduling the variant into a new slot.
+- Read/write transport failures, invalid successful responses, and Mastodon server errors are treated as ambiguous outcomes and require provider reconciliation.
+- Public history omits lease tokens and dispatch markers. Error descriptions are redacted, include available HTTP status codes, and are capped at 500 characters.
 
-Mastodon documents idempotency-key retention of up to one hour. The local retry bounds limit the recovery window. Real-provider duplicate prevention still depends on the server honoring the key. [Mastodon publishing documentation](https://docs.joinmastodon.org/methods/statuses/)
+Mastodon documents idempotency-key retention of up to one hour. Ambiguous Mastodon outcomes require manual provider verification before another send. [Mastodon publishing documentation](https://docs.joinmastodon.org/methods/statuses/)
+
+## Reconcile a failed or ambiguous job
+
+Inspect the provider account and publish history to establish whether the message exists. Then use `POST /publish-jobs/{job_id}/reconcile` through the interactive API documentation.
+
+If the provider accepted the message, supply its actual ID and URL using this request shape.
+
+```json
+{
+  "resolution": "published",
+  "provider_post_id": "actual_provider_post_id",
+  "url": "https://your-server.example/@account/actual_post_id"
+}
+```
+
+This records the existing message as a successful publication. When provider inspection confirms that the message was never published, use this request.
+
+```json
+{
+  "resolution": "not_published"
+}
+```
+
+The old job becomes `reconciled`, and an approved variant can be scheduled into a new future slot. Reconciliation records the operator's decision and timestamp. Repeating the same resolution returns the existing record. Conflicting resolutions return `409`.
+
+## Query publishing history
+
+`GET /publish-history` returns the latest 50 attempts by default. Use `limit` from 1 to 100 and a non-negative `offset` for pagination. Optional filters are `job_id`, `outcome`, and `platform`.
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8000/publish-history?job_id=4&limit=20&offset=0' |
+    ConvertTo-Json -Depth 5
+```
 
 ## API endpoints
 
@@ -213,6 +253,7 @@ Mastodon documents idempotency-key retention of up to one hour. The local retry 
 | POST | `/variants/{variant_id}/schedule` | Schedule an approved variant |
 | GET | `/mock-publications/{publication_id}` | Retrieve a mock preview |
 | GET | `/publish-history` | List publishing attempts |
+| POST | `/publish-jobs/{job_id}/reconcile` | Record the provider-confirmed outcome of a failed or ambiguous job |
 
 Missing records return `404`. Input validation errors return `422`. Workflow conflicts, including scheduling an unapproved variant or editing scheduled text, return `409`.
 
@@ -222,7 +263,7 @@ Missing records return `404`. Input validation errors return `422`. Workflow con
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-The current suite covers content generation, blocked variants, configuration precedence, saved adapter selection across configuration changes, Mastodon HTTP requests, rate-limit parsing, bounded retries, leases, and recovery after an abrupt process exit. Tests use temporary databases and simulated Mastodon responses. Two worker tests intentionally emit retryable-failure log messages.
+The current suite covers content generation, HTTP-level validation and workflow errors, configuration precedence, saved adapter selection, Mastodon HTTP requests, long rate-limit delays, retry limits, leases, ambiguous dispatch recovery, reconciliation, SQLite lock contention and schema upgrades, public history pagination, cooperative shutdown, and worker supervision. Tests use temporary databases and simulated Mastodon responses. Several failure-path tests intentionally emit warning messages.
 
 ## Project structure
 

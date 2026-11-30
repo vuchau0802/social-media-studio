@@ -49,7 +49,7 @@ An initial shutdown check found a process still listening on port 8000. After id
 
 I ran the application commands locally, shared their output during development, and reran tests after changes.
 
-The latest reported automated run passed all 33 tests. The suite includes checks for the following behavior.
+The initial functional milestone passed 33 tests. After the reliability review, the automated suite passed all 56 tests. The suite includes checks for the following behavior.
 
 - Rejecting blank articles and invalid generated batches.
 - Saving generated drafts from stored articles.
@@ -81,11 +81,26 @@ Verified setup from a fresh clone of the public repository in a temporary folder
 
 An existing Uvicorn reload process initially occupied port 8000 and prevented the fresh clone from starting. Inspection identified a surviving multiprocessing child from the original checkout. After that child was stopped and the listener check returned no rows, the fresh-clone launcher started successfully.
 
+## Reliability review follow-up
+
+A subsequent review identified ambiguity after provider acceptance, permanent failures caused by configuration outages, process supervision and shutdown gaps, SQLite contention settings, and an unbounded history response exposing lease tokens.
+
+Codex implemented the review changes and added regression tests for them.
+
+- A dispatch marker is committed before a provider call. An interrupted Mastodon dispatch enters `needs_reconciliation`. Read/write transport failures and server errors receive the same conservative treatment.
+- A manual reconciliation endpoint records provider-confirmed publication or non-publication. Failed and ambiguous jobs block scheduling a new slot until reconciled.
+- Missing credentials and authorization failures are recoverable configuration blocks. Definite rejections retain their delayed retries, including valid waits beyond 30 minutes.
+- Connections use WAL mode and a 5-second busy timeout. Immediate transactions have bounded lock retries. Existing schemas gain the new fields without rebuilding the tables.
+- The worker uses cooperative stop signals. The launcher keeps the API alive while restarting failed workers with backoff and allows a 30-second shutdown grace period before forced cleanup.
+- History exposes explicit public fields with filters and pagination. Stored error descriptions are bounded and redacted. Request schemas reject blank content, and example access-token sentinels are rejected.
+
+The 56-test run included HTTP-level status checks, actual subprocess exit after simulated Mastodon acceptance, configuration recovery, long rate-limit delays, reconciliation, migration, and lock-contention regressions. An isolated Windows lifecycle check used a temporary database and a separate port. The API stayed available after its test worker was stopped, a replacement worker started, and cooperative shutdown released the port.
+
 ## Implementation decisions
 
 - Template generation keeps text generation deterministic and free of model API costs.
 - SQLite stores source articles, drafts, job snapshots, selected adapters, leases, retries, and publishing attempts.
-- The current retry policy allows five total attempts within 30 minutes of the first attempt, including interrupted attempts.
+- Provider attempts are capped at five. Definite rejections can honor delays beyond 30 minutes. Ambiguous Mastodon outcomes require manual reconciliation, and configuration failures remain recoverable.
 - Mock adapters enforce uniqueness per platform and idempotency key. The Mastodon adapter sends the job's persisted key to the provider.
 - Mastodon posts currently use followers-only visibility.
 
