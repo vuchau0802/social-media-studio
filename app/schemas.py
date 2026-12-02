@@ -16,14 +16,21 @@ class VariantEdit(BaseModel):
         return value
 
 class PostCreate(BaseModel):
-    markdown: str = Field(min_length=1)
+    markdown: str | None = Field(default=None, min_length=1)
+    url: HttpUrl | None = None
 
     @field_validator("markdown")
     @classmethod
-    def require_content(cls, value: str) -> str:
-        if not value.strip():
+    def require_content(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
             raise ValueError("Markdown must contain text.")
         return value
+
+    @model_validator(mode="after")
+    def require_one_source(self):
+        if (self.markdown is None) == (self.url is None):
+            raise ValueError("Provide exactly one source: markdown or url.")
+        return self
 
 
 class JobReconciliation(BaseModel):

@@ -96,6 +96,14 @@ Codex implemented the review changes and added regression tests for them.
 
 The 56-test run included HTTP-level status checks, actual subprocess exit after simulated Mastodon acceptance, configuration recovery, long rate-limit delays, reconciliation, migration, and lock-contention regressions. An isolated Windows lifecycle check used a temporary database and a separate port. The API stayed available after its test worker was stopped, a replacement worker started, and cooperative shutdown released the port.
 
+## URL ingestion follow-up
+
+Added URL input alongside pasted Markdown. The API requires exactly one input source. HTML article text is extracted and stored with the final source URL before generating variants. Existing Markdown rows are preserved by an additive source URL schema upgrade.
+
+The URL fetcher validates public DNS addresses and redirect targets, connects to the checked address with the original HTTP Host and TLS hostname, and applies download and timeout limits. Tests cover stored-source generation, redirects, blocked private addresses, source failures, and existing-row migration.
+
+All 72 automated tests passed. A live HTTPS smoke check fetched the public Python.org Python overview page and extracted 1,722 characters. Local brief PDFs and the text note were added to `.gitignore`.
+
 ## Implementation decisions
 
 - Template generation keeps text generation deterministic and free of model API costs.

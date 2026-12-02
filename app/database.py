@@ -48,6 +48,12 @@ def init_db():
                 )
             """)
 
+            post_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(posts)")
+            }
+            if "source_url" not in post_columns:
+                connection.execute("ALTER TABLE posts ADD COLUMN source_url TEXT")
+
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS variants (
                     id INTEGER PRIMARY KEY,

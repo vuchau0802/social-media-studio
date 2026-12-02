@@ -39,7 +39,7 @@ class DatabaseFixture:
         due = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
         with database.connect_db() as connection:
             with connection:
-                connection.execute("INSERT INTO posts VALUES (1, 'Sample article.')")
+                connection.execute("INSERT INTO posts (id, markdown) VALUES (1, 'Sample article.')")
                 connection.execute(
                     """
                     INSERT INTO variants (id, post_id, platform, text, status)

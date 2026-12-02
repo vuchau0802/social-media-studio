@@ -4,9 +4,9 @@ Social Media Studio turns a blog post into platform-specific drafts that a human
 
 ## Current status
 
-Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
+URL and Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
 
-The current test suite contains 58 tests. The latest automated run passed all 58.
+The current test suite contains 72 tests. The latest automated run passed all 72.
 
 The combined launcher has been manually verified on Windows. After `Ctrl+C`, port `8000` was closed and the worker process had exited.
 
@@ -14,7 +14,7 @@ The combined launcher has been manually verified on Windows. After `Ctrl+C`, por
 
 ```mermaid
 flowchart TD
-    Article[Pasted Markdown] --> API[FastAPI routes]
+    Article[Markdown or public article URL] --> API[FastAPI routes]
     API --> Services[Content and review services]
     Services --> Generator[Template generation and constraint validation]
     Services --> DB[(SQLite)]
@@ -88,6 +88,30 @@ In another PowerShell window at the repository root, run the seed command.
 ```
 
 Each run creates a fresh sample article and three platform drafts, then prints their IDs and content as JSON. Every generated variant starts as `draft`.
+
+## Ingest an article
+
+`POST /posts` accepts exactly one of `markdown` or `url`. Existing Markdown requests use the same format.
+
+```json
+{"markdown": "# Article title\n\nArticle content."}
+```
+
+To ingest a public article URL with the API running, use this example.
+
+```powershell
+$body = @{ url = 'https://www.python.org/doc/essays/blurb/' } | ConvertTo-Json
+$post = Invoke-RestMethod -Method Post `
+    -Uri 'http://127.0.0.1:8000/posts' `
+    -ContentType 'application/json' `
+    -Body $body
+
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/posts/$($post.id)"
+```
+
+URL ingestion supports public HTTP and HTTPS sources serving static HTML, Markdown, or plain text. HTML extraction prefers article content and removes scripts, styles, and navigation elements. The extracted text and final source URL are saved before generation. Markdown-sourced posts have a null `source_url`. Generation reads the stored text on subsequent requests.
+
+Fetching checks public addresses at each redirect and connects to the checked IP while preserving the original Host header and TLS hostname. It allows three redirects, limits extracted downloads to 1 MiB, and applies network timeouts. Private addresses and embedded credentials are rejected. Unavailable sources return `502`, timeouts return `504`, and invalid sources return `422`.
 
 ## Try the mock publishing workflow
 
@@ -245,7 +269,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/publish-history?job_id=4&limit=20&
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/posts` | Store pasted Markdown |
+| POST | `/posts` | Fetch a public URL or store pasted Markdown |
 | GET | `/posts/{post_id}` | Retrieve the source article |
 | POST | `/posts/{post_id}/variants` | Generate and save platform drafts |
 | GET | `/posts/{post_id}/variants` | List saved variants |
