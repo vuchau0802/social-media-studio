@@ -118,21 +118,39 @@ def reconcile_job(
                 raise RuntimeError("Only failed, blocked, or ambiguous jobs can be reconciled.")
 
             now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
             if resolution == "published":
+                if job["status"] == "blocked_configuration":
+                    raise RuntimeError(
+                        "Configuration-blocked jobs can only be reconciled as not_published."
+                    )
+
                 attempt = connection.execute(
-                    "SELECT id FROM publish_attempts WHERE job_id = ? ORDER BY id DESC LIMIT 1",
+                    """
+                    SELECT id, dispatch_started_at
+                    FROM publish_attempts
+                    WHERE job_id = ?
+                    ORDER BY id DESC
+                    LIMIT 1
+                    """,
                     (job_id,),
                 ).fetchone()
-                if attempt is None:
-                    raise RuntimeError("No publish attempt is available to reconcile.")
+
+                if attempt is None or attempt["dispatch_started_at"] is None:
+                    raise RuntimeError(
+                        "Published reconciliation requires a dispatched attempt."
+                    )
+
                 connection.execute(
                     """
                     UPDATE publish_attempts
-                    SET outcome = 'success', finished_at = ?, provider_post_id = ?, url = ?
+                    SET outcome = 'success', finished_at = ?,
+                        provider_post_id = ?, url = ?
                     WHERE id = ?
                     """,
                     (now, provider_post_id, url, attempt["id"]),
                 )
+
                 connection.execute(
                     "UPDATE variants SET status = 'published' WHERE id = ?",
                     (job["variant_id"],),

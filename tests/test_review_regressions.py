@@ -160,6 +160,10 @@ class ReviewRegressionTests(DatabaseFixture, unittest.TestCase):
         self.assertEqual(reconcile_job(1, "published", result.post_id, result.url), reconciliation)
         self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "published")
         self.assertEqual(self.row("SELECT outcome FROM publish_attempts")[0], "success")
+        self.assertEqual(
+            self.row("SELECT status FROM variants")[0],
+            "published",
+        )
 
     def test_interruption_before_dispatch_can_be_recovered(self):
         self.use_mastodon()
@@ -307,6 +311,66 @@ class ReviewRegressionTests(DatabaseFixture, unittest.TestCase):
         ) as run:
             worker_main()
         self.assertEqual(run.call_count, 1)
+
+    def test_never_dispatched_configuration_block_cannot_be_published(self):
+        job = claim_due_job()
+        finish_attempt(
+            job,
+            "failed",
+            failure_state="blocked_configuration",
+            failure_kind="configuration",
+        )
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Configuration-blocked jobs",
+        ):
+            reconcile_job(
+                1,
+                "published",
+                "123",
+                "https://example.org/@test/123",
+            )
+
+        self.assertEqual(
+            self.row("SELECT status FROM publish_jobs")[0],
+            "blocked_configuration",
+        )
+        self.assertEqual(
+            self.row("SELECT COUNT(*) FROM job_reconciliations")[0],
+            0,
+        )
+
+        reconcile_job(1, "not_published")
+        self.assertEqual(
+            self.row("SELECT status FROM publish_jobs")[0],
+            "reconciled",
+        )
+
+
+    def test_failed_attempt_requires_dispatch_for_published_resolution(self):
+        job = claim_due_job()
+        finish_attempt(job, "failed")
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "requires a dispatched attempt",
+        ):
+            reconcile_job(
+                1,
+                "published",
+                "123",
+                "https://example.org/@test/123",
+            )
+
+        self.assertEqual(
+            self.row("SELECT status FROM publish_jobs")[0],
+            "failed",
+        )
+        self.assertEqual(
+            self.row("SELECT outcome FROM publish_attempts")[0],
+            "failed",
+        )
 
 
 class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):

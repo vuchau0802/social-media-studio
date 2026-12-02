@@ -31,7 +31,7 @@ class ConfigTests(unittest.TestCase):
             publisher.base_url,
             "https://mastodon.example",
         )
-        self.assertEqual(publisher.access_token, "test-token")
+        self.assertFalse(hasattr(publisher,"access_token"))
 
         settings = load_mastodon_settings()
         self.assertNotIn("test-token", repr(settings))

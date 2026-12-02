@@ -6,7 +6,7 @@ Social Media Studio turns a blog post into platform-specific drafts that a human
 
 Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
 
-The current test suite contains 56 tests. The latest automated run passed all 56.
+The current test suite contains 58 tests. The latest automated run passed all 58.
 
 The combined launcher has been manually verified on Windows. After `Ctrl+C`, port `8000` was closed and the worker process had exited.
 
@@ -209,6 +209,8 @@ Mastodon documents idempotency-key retention of up to one hour. Ambiguous Mastod
 ## Reconcile a failed or ambiguous job
 
 Inspect the provider account and publish history to establish whether the message exists. Then use `POST /publish-jobs/{job_id}/reconcile` through the interactive API documentation.
+
+A `published` resolution requires a recorded dispatch attempt. Configuration-blocked jobs accept only the `not_published` resolution.
 
 If the provider accepted the message, supply its actual ID and URL using this request shape.
 

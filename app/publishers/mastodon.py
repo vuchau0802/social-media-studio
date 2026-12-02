@@ -15,7 +15,7 @@ class MastodonPublisher:
         transport: httpx.BaseTransport | None = None,
     ):
         self.base_url = base_url.rstrip("/")
-        self.access_token = access_token
+        self._access_token = access_token
         self.transport = transport
 
     def publish(self, text: str, idempotency_key: str) -> PublishResult:
@@ -28,7 +28,7 @@ class MastodonPublisher:
                 response = client.post(
                     f"{self.base_url}/api/v1/statuses",
                     headers={
-                        "Authorization": f"Bearer {self.access_token}",
+                        "Authorization": f"Bearer {self._access_token}",
                         "Idempotency-Key": idempotency_key,
                     },
                     data={
