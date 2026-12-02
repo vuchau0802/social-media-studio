@@ -171,3 +171,52 @@ def reconcile_job(
             return dict(connection.execute(
                 "SELECT * FROM job_reconciliations WHERE job_id = ?", (job_id,),
             ).fetchone())
+
+def list_jobs(
+    *,
+    limit: int = 20,
+    offset: int = 0,
+    status: str | None = None,
+    platform: str | None = None,
+) -> list[dict]:
+    if not 1 <= limit <= 100 or offset < 0:
+        raise ValueError(
+            "Limit must be 1-100 and offset must be non-negative."
+        )
+
+    filters = []
+    parameters = []
+
+    for column, value in (
+        ("jobs.status", status),
+        ("jobs.platform", platform),
+    ):
+        if value is not None:
+            filters.append(f"{column} = ?")
+            parameters.append(value)
+
+    where = "WHERE " + " AND ".join(filters) if filters else ""
+
+    with connect_db() as connection:
+        connection.row_factory = sqlite3.Row
+        rows = connection.execute(
+            f"""
+            SELECT jobs.id, jobs.variant_id, variants.post_id,
+                   jobs.platform, jobs.text, jobs.scheduled_at,
+                   jobs.status,
+                   COALESCE(publishers.adapter, jobs.platform) AS adapter,
+                   retries.next_attempt_at
+            FROM publish_jobs AS jobs
+            JOIN variants ON variants.id = jobs.variant_id
+            LEFT JOIN job_publishers AS publishers
+                ON publishers.job_id = jobs.id
+            LEFT JOIN job_retry_state AS retries
+                ON retries.job_id = jobs.id
+            {where}
+            ORDER BY jobs.id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (*parameters, limit, offset),
+        ).fetchall()
+
+    return [dict(row) for row in rows]

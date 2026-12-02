@@ -1,5 +1,6 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from app.services.posts import create_post_from_url, create_stored_post, require_post
+from app.repositories.posts import list_posts
 from app.services.url_ingestion import SourceFetchError
 from app.schemas import PostCreate
 
@@ -20,6 +21,12 @@ def create_post(post: PostCreate):
 
     return {"id": post_id}
 
+@router.get("")
+def get_posts(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    return list_posts(limit=limit, offset=offset)
 
 @router.get("/{post_id}")
 def get_post(post_id: int):

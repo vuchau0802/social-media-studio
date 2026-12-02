@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.repositories.history import list_publish_history
 from app.repositories.mock_publications import find_publication
-from app.repositories.jobs import reconcile_job
+from app.repositories.jobs import list_jobs, reconcile_job
 from app.schemas import JobReconciliation
 
 router = APIRouter(tags=["publishing"])
@@ -35,6 +35,28 @@ def get_publish_history(
         limit=limit, offset=offset, job_id=job_id, outcome=outcome, platform=platform,
     )
 
+
+@router.get("/publish-jobs")
+def get_publish_jobs(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    status: Literal[
+        "pending",
+        "processing",
+        "published",
+        "failed",
+        "needs_reconciliation",
+        "blocked_configuration",
+        "reconciled",
+    ] | None = None,
+    platform: Literal["mock_x", "mock_linkedin", "mastodon"] | None = None,
+):
+    return list_jobs(
+        limit=limit,
+        offset=offset,
+        status=status,
+        platform=platform,
+    )
 
 @router.post("/publish-jobs/{job_id}/reconcile")
 def reconcile_publish_job(job_id: int, body: JobReconciliation):

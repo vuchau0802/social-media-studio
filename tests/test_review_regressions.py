@@ -434,3 +434,72 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         response = await self.client.post("/variants/1/schedule", json={"scheduled_at": future})
         self.assertEqual(response.status_code, 201)
+
+    async def test_posts_listing_is_paginated_and_uses_previews(self):
+        response = await self.client.post(
+            "/posts",
+            json={"markdown": "Second article"},
+        )
+        self.assertEqual(response.status_code, 201)
+        new_id = response.json()["id"]
+
+        response = await self.client.get("/posts?limit=1")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            [{
+                "id": new_id,
+                "source_url": None,
+                "preview": "Second article",
+            }],
+        )
+
+        response = await self.client.get("/posts?limit=1&offset=1")
+        self.assertEqual(response.json()[0]["id"], 1)
+
+        response = await self.client.get("/posts?limit=101")
+        self.assertEqual(response.status_code, 422)
+
+        response = await self.client.get("/posts?offset=-1")
+        self.assertEqual(response.status_code, 422)
+
+    async def test_job_listing_supports_filters_and_pagination(self):
+        response = await self.client.get("/publish-jobs?limit=1")
+        self.assertEqual(response.status_code, 200)
+
+        jobs = response.json()
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["id"], 1)
+        self.assertEqual(jobs[0]["post_id"], 1)
+        self.assertEqual(jobs[0]["status"], "pending")
+        self.assertEqual(jobs[0]["adapter"], "mock_x")
+        self.assertIsNone(jobs[0]["next_attempt_at"])
+        self.assertNotIn("idempotency_key", jobs[0])
+        self.assertNotIn("lease_token", jobs[0])
+
+        for query in (
+            "status=published",
+            "platform=mastodon",
+            "limit=1&offset=1",
+        ):
+            response = await self.client.get(f"/publish-jobs?{query}")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), [])
+
+        self.execute(
+            "UPDATE publish_jobs SET status = 'needs_reconciliation'"
+        )
+        response = await self.client.get(
+            "/publish-jobs?status=needs_reconciliation&platform=mock_x"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[0]["id"], 1)
+
+        for query in (
+            "limit=101",
+            "offset=-1",
+            "status=unknown",
+            "platform=unknown",
+        ):
+            response = await self.client.get(f"/publish-jobs?{query}")
+            self.assertEqual(response.status_code, 422)
