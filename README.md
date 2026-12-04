@@ -4,9 +4,9 @@ Social Media Studio turns a blog post into platform-specific drafts that a human
 
 ## Current status
 
-URL and Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
+URL and Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. A browser dashboard supports ingestion, draft editing and review, scheduling, job filtering, publication links, and manual reconciliation. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
 
-The current test suite contains 72 tests. The latest automated run passed all 72.
+The current test suite contains 74 tests. The latest automated run passed all 74. Dashboard workflows were also checked manually in the browser.
 
 The combined launcher has been manually verified on Windows. After `Ctrl+C`, port `8000` was closed and the worker process had exited.
 
@@ -60,6 +60,24 @@ When the worker exits unexpectedly, the API stays running and the launcher resta
 To select another API port, use `python -m scripts.run --port 8001` with the project virtual environment's Python executable.
 
 Open [interactive API documentation](http://127.0.0.1:8000/docs) to inspect the endpoints and request schemas.
+
+### Use the dashboard
+
+Open [the campaign workspace](http://127.0.0.1:8000/dashboard) with the API and worker running.
+
+1. Save an article using pasted Markdown or a public URL.
+2. Click **Open article** to read the stored source and load its existing drafts.
+3. Click **Generate drafts** when the article has no drafts. The dashboard disables generation once drafts exist to avoid duplicate batches.
+4. Edit captions and click **Save changes**. Saved edits require fresh approval. Use **Approve** or **Reject** to review a draft.
+5. For an approved variant, choose a future local date and time and click **Schedule**. The browser converts the time to UTC. Keep the worker running to process due jobs.
+6. Click **Refresh** to update articles, jobs, and history. Filter jobs by status and use the independent pagination controls for each list.
+7. Use **View publication** in successful history entries to open a mock JSON preview or the real provider post.
+
+Scheduling with the real Mastodon adapter publishes to the connected account when due. Each job retains the adapter saved at scheduling time.
+
+Failed, ambiguous, and configuration-blocked jobs display a reconciliation form. Inspect the provider first, select the verified outcome, and check the confirmation box before recording it. A published outcome requires the provider post ID and full publication URL. Configuration-blocked jobs offer only **Confirmed not published**. The API also requires a dispatched attempt for a published resolution.
+
+The dashboard uses static HTML, CSS, and JavaScript served by FastAPI. After changing these files, use `Ctrl+F5` to reload browser assets.
 
 ### Start the API separately
 
@@ -269,7 +287,9 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/publish-history?job_id=4&limit=20&
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| GET | `/dashboard` | Open the browser campaign workspace |
 | POST | `/posts` | Fetch a public URL or store pasted Markdown |
+| GET | `/posts` | List article previews with limit and offset pagination |
 | GET | `/posts/{post_id}` | Retrieve the source article |
 | POST | `/posts/{post_id}/variants` | Generate and save platform drafts |
 | GET | `/posts/{post_id}/variants` | List saved variants |
@@ -279,6 +299,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/publish-history?job_id=4&limit=20&
 | POST | `/variants/{variant_id}/schedule` | Schedule an approved variant |
 | GET | `/mock-publications/{publication_id}` | Retrieve a mock preview |
 | GET | `/publish-history` | List publishing attempts |
+| GET | `/publish-jobs` | List jobs with limit, offset, status, and platform filters |
 | POST | `/publish-jobs/{job_id}/reconcile` | Record the provider-confirmed outcome of a failed or ambiguous job |
 
 Missing records return `404`. Input validation errors return `422`. Workflow conflicts, including scheduling an unapproved variant or editing scheduled text, return `409`.
@@ -289,7 +310,7 @@ Missing records return `404`. Input validation errors return `422`. Workflow con
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-The current suite covers content generation, HTTP-level validation and workflow errors, configuration precedence, saved adapter selection, Mastodon HTTP requests, long rate-limit delays, retry limits, leases, ambiguous dispatch recovery, reconciliation, SQLite lock contention and schema upgrades, public history pagination, cooperative shutdown, and worker supervision. Tests use temporary databases and simulated Mastodon responses. Several failure-path tests intentionally emit warning messages.
+The current suite covers content generation, HTTP-level validation and workflow errors, configuration precedence, saved adapter selection, Mastodon HTTP requests, long rate-limit delays, retry limits, leases, ambiguous dispatch recovery, reconciliation, SQLite lock contention and schema upgrades, article and job browsing, public history pagination, cooperative shutdown, and worker supervision. Tests use temporary databases and simulated Mastodon responses. Several failure-path tests intentionally emit warning messages. Browser checks separately covered ingestion, saved drafts, editing and review, mock scheduling and publication, status filters, history links, and reconciliation using an isolated demo database.
 
 ## Project structure
 
@@ -305,6 +326,7 @@ app/
   services/               Content, review, scheduling, and retry rules
   repositories/           Database queries and transactional worker operations
   publishers/             Shared publisher interface and platform adapters
+  static/                 Dashboard HTML, CSS, and JavaScript
 scripts/
   run.py                  Combined API and worker launcher
   seed.py                 Sample article and draft creation

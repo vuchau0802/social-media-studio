@@ -104,6 +104,22 @@ The URL fetcher validates public DNS addresses and redirect targets, connects to
 
 All 72 automated tests passed. A live HTTPS smoke check fetched the public Python.org Python overview page and extracted 1,722 characters. Local brief PDFs and the text note were added to `.gitignore`.
 
+## Dashboard follow-up: December 2-3, 2026
+
+Added paginated article previews and publish-job browsing endpoints, with HTTP regression tests for pagination, filters, and invalid query parameters. The automated suite passed all 74 tests.
+
+Built a static HTML, CSS, and JavaScript dashboard served by FastAPI at `/dashboard`. The dashboard supports Markdown and public URL ingestion, source viewing, loading existing drafts, generation, caption editing, approval and rejection, local-time scheduling, job status filters, publish history, and publication links. Codex supplied instructions that I applied locally and directly added the history section when requested.
+
+Manual browser checks verified the following:
+
+- Saved Markdown as article 9 and fetched the Python.org overview as article 10. A localhost source URL was rejected with a public-address validation message.
+- Generated three drafts for article 10 and reopened it to load the same saved variants. Caption edits required fresh approval, and rejected captions returned to draft after editing.
+- Scheduled Mock X variant 28 through the dashboard as job 5. It remained pending while only the API was running. Starting the worker published it to `/mock-publications/6`. After stopping the older API listener, the combined launcher started both processes successfully.
+- Loaded publish history, opened the mock publication link, and checked status filtering between an empty reconciliation list and the published jobs.
+- On December 3, used a separate temporary database and an API on port 8001 without a worker to verify reconciliation. Demo job 1 had a dispatched attempt and a stored mock publication; recording the published resolution updated its job and history to success. Demo job 2 had never been dispatched and offered only the not-published resolution; recording it changed the job to reconciled.
+
+The demo server was stopped and the process-level `STUDIO_DB_PATH` override removed afterward. The original application database was unchanged by the reconciliation demo. The historical uncertainty message remains visible alongside the successful reconciliation result.
+
 ## Implementation decisions
 
 - Template generation keeps text generation deterministic and free of model API costs.

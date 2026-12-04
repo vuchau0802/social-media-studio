@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Social Media Studio</title>
+    <link rel="stylesheet" href="/static/dashboard.css">
+    <script src="/static/dashboard.js" defer></script>
+</head>
+
+<body>
+    <header>
+        <div>
+            <p class="eyebrow">Social Media Studio</p>
+            <h1>Campaign workspace</h1>
+            <p>Browse your articles and track publishing progress.</p>
+        </div>
+        <button id="refresh" type="button">Refresh</button>
+    </header>
+
+    <main>
+        <section aria-labelledby="create-heading">
+            <h2 id="create-heading">New article</h2>
+
+            <form id="article-form">
+                <label for="input-type">Article source</label>
+                <select id="input-type">
+            <option value="markdown">Pasted Markdown</option>
+            <option value="url">Public URL</option>
+            </select>
+
+                <div id="markdown-field">
+                    <label for="article-markdown">Markdown</label>
+                    <textarea id="article-markdown" rows="8" placeholder="# Article title" required></textarea>
+                </div>
+
+                <div id="url-field" hidden>
+                    <label for="article-url">Article URL</label>
+                    <input id="article-url" type="url" placeholder="https://example.com/article" disabled>
+                </div>
+
+                <button id="save-article" type="submit">Save article</button>
+                <p id="save-message" role="status" aria-live="polite"></p>
+            </form>
+        </section>
+        <p id="message" role="status" aria-live="polite"></p>
+
+        <section aria-labelledby="articles-heading">
+            <h2 id="articles-heading">Articles</h2>
+            <div id="articles"></div>
+            <nav aria-label="Article pages">
+                <button id="articles-prev" type="button">Previous</button>
+                <span id="articles-page"></span>
+                <button id="articles-next" type="button">Next</button>
+            </nav>
+        </section>
+
+        <section id="article-detail" aria-labelledby="detail-heading" hidden>
+            <h2 id="detail-heading">Selected article</h2>
+            <p id="detail-source" class="meta"></p>
+            <pre id="detail-content"></pre>
+
+            <button id="generate-drafts" type="button" disabled>
+                Generate drafts
+            </button>
+
+            <p id="draft-message" role="status" aria-live="polite"></p>
+            <div id="drafts"></div>
+        </section>
+
+        <section aria-labelledby="jobs-heading">
+            <h2 id="jobs-heading">Publish jobs</h2>
+            <label for="job-status">Filter by status</label>
+            <select id="job-status">
+                <option value="">All statuses</option>
+                <option value="pending">Pending</option>
+                <option value="processing">Processing</option>
+                <option value="published">Published</option>
+                <option value="failed">Failed</option>
+                <option value="needs_reconciliation">Needs reconciliation</option>
+                <option value="blocked_configuration">Blocked configuration</option>
+                <option value="reconciled">Reconciled</option>
+            </select>
+            <div id="jobs"></div>
+            <nav aria-label="Job pages">
+                <button id="jobs-prev" type="button">Previous</button>
+                <span id="jobs-page"></span>
+                <button id="jobs-next" type="button">Next</button>
+            </nav>
+        </section>
+        <section aria-labelledby="history-heading">
+            <h2 id="history-heading">Publish history</h2>
+            <div id="history"></div>
+            <nav aria-label="History pages">
+                <button id="history-prev" type="button">Previous</button>
+                <span id="history-page"></span>
+                <button id="history-next" type="button">Next</button>
+            </nav>
+        </section>
+    </main>
+</body>
+
+</html>

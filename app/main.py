@@ -1,14 +1,15 @@
+from pathlib import Path
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 
 from app.database import init_db
 from app.routes.posts import router as posts_router
 from app.routes.publishing import router as publishing_router
 from app.routes.variants import router as variants_router
 from app.services.posts import PostNotFoundError
-
+from fastapi.staticfiles import StaticFiles
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -28,3 +29,12 @@ async def handle_missing_post(request: Request, error: PostNotFoundError):
         status_code=404,
         content={"detail": str(error)},
     )
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/dashboard", include_in_schema=False)
+def dashboard():
+    return FileResponse(STATIC_DIR / "dashboard.html")

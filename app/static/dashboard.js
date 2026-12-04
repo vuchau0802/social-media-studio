@@ -1,0 +1,750 @@
+const pageSize = 5;
+const offsets = { articles: 0, jobs: 0, history: 0 };
+const endpoints = {
+    articles: "/posts",
+    jobs: "/publish-jobs",
+    history: "/publish-history",
+};
+let loading = false;
+
+function element(tag, text, className) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (className) node.className = className;
+    return node;
+}
+
+function render(kind, rows) {
+    const container = document.getElementById(kind);
+    container.replaceChildren();
+
+    if (rows.length === 0) {
+        container.append(element("p", "No items on this page."));
+    }
+
+    for (const row of rows) {
+        const card = document.createElement("article");
+
+        if (kind === "articles") {
+            card.append(
+                element("h3", `Article #${row.id}`),
+                element("p", row.preview),
+                element("p", row.source_url || "Pasted Markdown", "meta"),
+            );
+            const openButton = element("button", "Open article");
+            openButton.type = "button";
+            openButton.addEventListener("click", () => openArticle(row.id));
+            card.append(openButton);
+        } else if (kind === "jobs") {
+            const date = new Date(row.scheduled_at);
+            card.append(
+                element("h3", `Job #${row.id} · ${row.status.replaceAll("_", " ")}`),
+                element("p", row.text),
+                element(
+                    "p",
+                    `${row.platform} · adapter: ${row.adapter} · ${date.toLocaleString()}`,
+                    "meta",
+                ),
+            );
+        }
+
+        if (
+            kind === "jobs" && ["failed", "needs_reconciliation", "blocked_configuration"].includes(row.status)
+        ) {
+            addReconciliationForm(card, row);
+        }
+
+        if (kind === "history") {
+            renderHistoryCard(card, row);
+        }
+
+        container.append(card);
+    }
+
+    document.getElementById(`${kind}-page`).textContent =
+        `Page ${offsets[kind] / pageSize + 1}`;
+
+    // Fetch one extra item to determine whether another page exists.
+    document.getElementById(`${kind}-next`).dataset.hasMore =
+        String(rows.hasMore);
+}
+
+function renderHistoryCard(card, row) {
+    const startedAt = new Date(row.started_at).toLocaleString();
+
+    card.append(
+        element("h3", `Job #${row.job_id} · ${row.outcome}`),
+        element(
+            "p",
+            `${row.platform} · adapter: ${row.adapter} · ${startedAt}`,
+            "meta",
+        ),
+        element(
+            "p",
+            `Attempt #${row.id} · Current job status: ${row.job_status.replaceAll("_", " ")}`,
+            "meta",
+        ),
+    );
+
+    if (row.error) {
+        card.append(element("p", row.error));
+    }
+
+    if (row.resolution) {
+        card.append(element(
+            "p",
+            `Reconciled: ${row.resolution.replaceAll("_", " ")}`,
+            "meta",
+        ));
+    }
+
+    if (row.outcome === "success" && row.url) {
+        try {
+            const url = new URL(row.url, window.location.origin);
+            if (["http:", "https:"].includes(url.protocol)) {
+                const link = element("a", "View publication");
+                link.href = url.href;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                card.append(link);
+            }
+        } catch {
+            card.append(element("p", "Publication link unavailable.", "meta"));
+        }
+    }
+}
+
+async function load(kind) {
+    const parameters = new URLSearchParams({
+        limit: String(pageSize + 1),
+        offset: String(offsets[kind]),
+    });
+
+    if (kind === "jobs") {
+        const status = document.getElementById("job-status").value;
+        if (status) parameters.set("status", status);
+    }
+
+    const response = await fetch(`${endpoints[kind]}?${parameters}`);
+
+    if (!response.ok) {
+        throw new Error(`Could not load ${kind} (HTTP ${response.status}).`);
+    }
+
+    const data = await response.json();
+    const rows = data.slice(0, pageSize);
+    rows.hasMore = data.length > pageSize;
+    render(kind, rows);
+}
+
+function updateButtons() {
+    document.getElementById("refresh").disabled = loading;
+    document.getElementById("job-status").disabled = loading;
+    for (const kind of Object.keys(offsets)) {
+        document.getElementById(`${kind}-prev`).disabled =
+            loading || offsets[kind] === 0;
+
+        const next = document.getElementById(`${kind}-next`);
+        next.disabled = loading || next.dataset.hasMore !== "true";
+    }
+}
+
+async function refresh(kinds = Object.keys(offsets)) {
+    if (loading) return;
+
+    loading = true;
+    updateButtons();
+
+    const message = document.getElementById("message");
+    message.className = "";
+    message.textContent = "Loading…";
+
+    const results = await Promise.allSettled(kinds.map(load));
+    const errors = results
+        .filter((result) => result.status === "rejected")
+        .map((result) => result.reason.message);
+
+    message.textContent = errors.length ? errors.join(" ") : "Updated.";
+    message.className = errors.length ? "error" : "";
+
+    loading = false;
+    updateButtons();
+}
+
+document.getElementById("refresh").addEventListener("click", () => refresh());
+
+for (const kind of Object.keys(offsets)) {
+    for (const [direction, change] of[["prev", -pageSize], ["next", pageSize]]) {
+        document.getElementById(`${kind}-${direction}`).addEventListener(
+            "click",
+            () => {
+                if (loading) return;
+                offsets[kind] = Math.max(0, offsets[kind] + change);
+                refresh([kind]);
+            },
+        );
+    }
+}
+
+refresh();
+
+const articleForm = document.getElementById("article-form");
+const inputType = document.getElementById("input-type");
+const markdownInput = document.getElementById("article-markdown");
+const urlInput = document.getElementById("article-url");
+const saveButton = document.getElementById("save-article");
+const saveMessage = document.getElementById("save-message");
+
+function updateInputType() {
+    const useUrl = inputType.value === "url";
+
+    document.getElementById("markdown-field").hidden = useUrl;
+    document.getElementById("url-field").hidden = !useUrl;
+
+    markdownInput.disabled = useUrl;
+    markdownInput.required = !useUrl;
+
+    urlInput.disabled = !useUrl;
+    urlInput.required = useUrl;
+}
+
+inputType.addEventListener("change", updateInputType);
+updateInputType();
+
+articleForm.addEventListener("submit", async(event) => {
+    event.preventDefault();
+    if (saveButton.disabled) return;
+
+    const useUrl = inputType.value === "url";
+    const value = (useUrl ? urlInput.value : markdownInput.value).trim();
+
+    saveMessage.className = "";
+
+    if (!value) {
+        saveMessage.textContent = "Enter article content or a URL.";
+        saveMessage.className = "error";
+        return;
+    }
+
+    saveButton.disabled = true;
+    inputType.disabled = true;
+    markdownInput.disabled = true;
+    urlInput.disabled = true;
+    saveMessage.textContent = useUrl ?
+        "Fetching and saving article…" :
+        "Saving article…";
+
+    try {
+        const response = await fetch("/posts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(useUrl ? { url: value } : { markdown: value }),
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            const detail = typeof result.detail === "string" ?
+                result.detail :
+                "Check your input and try again.";
+            throw new Error(detail);
+        }
+
+        articleForm.reset();
+        saveMessage.textContent = `Article #${result.id} saved.`;
+        offsets.articles = 0;
+        await refresh(["articles"]);
+    } catch (error) {
+        saveMessage.textContent = error.message;
+        saveMessage.className = "error";
+    } finally {
+        saveButton.disabled = false;
+        inputType.disabled = false;
+        updateInputType();
+    }
+});
+
+let selectedArticleId = null;
+let detailBusy = false;
+
+const detailSection = document.getElementById("article-detail");
+const generateButton = document.getElementById("generate-drafts");
+const draftMessage = document.getElementById("draft-message");
+const draftsContainer = document.getElementById("drafts");
+
+async function requestJson(url, options = {}) {
+    const response = await fetch(url, options);
+    const result = await response.json();
+
+    if (!response.ok) {
+        let detail = `Request failed (HTTP ${response.status}).`;
+
+        if (typeof result.detail === "string") {
+            detail = result.detail;
+        } else if (result.detail) {
+            detail += ` ${JSON.stringify(result.detail)}`;
+        }
+
+        throw new Error(detail);
+    }
+
+    return result;
+}
+
+function renderDrafts(drafts) {
+    draftsContainer.replaceChildren();
+
+    for (const draft of drafts) {
+        const card = document.createElement("article");
+
+        card.append(
+            element("h3", `${draft.platform} · ${draft.status}`),
+            element("p", `Variant #${draft.id}`, "meta"),
+        );
+
+        if (["draft", "approved", "rejected"].includes(draft.status)) {
+            const label = element("label", "Caption");
+            label.htmlFor = `caption-${draft.id}`;
+
+            const editor = document.createElement("textarea");
+            editor.id = `caption-${draft.id}`;
+            editor.rows = 6;
+            editor.value = draft.text;
+
+            const count = element(
+                "p",
+                `${editor.value.length} characters`,
+                "meta",
+            );
+
+            editor.addEventListener("input", () => {
+                count.textContent = `${editor.value.length} characters`;
+            });
+
+            const actions = document.createElement("div");
+            actions.className = "draft-actions";
+
+            const save = element("button", "Save changes");
+            save.type = "button";
+            save.addEventListener("click", () => {
+                const text = editor.value.trim();
+
+                if (!text) {
+                    draftMessage.textContent = "Caption must contain text.";
+                    draftMessage.className = "error";
+                    return;
+                }
+
+                updateDraft(
+                    drafts,
+                    `/variants/${draft.id}`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ text }),
+                    },
+                    "Caption saved. Fresh approval is required.",
+                );
+            });
+            actions.append(save);
+
+            if (draft.status === "draft") {
+                for (const [decision, label] of[
+                        ["approve", "Approve"], ["reject", "Reject"],
+                    ]) {
+                    const button = element("button", label);
+                    button.type = "button";
+
+                    button.addEventListener("click", () => {
+                        if (editor.value !== draft.text) {
+                            draftMessage.textContent =
+                                "Save your caption changes before reviewing.";
+                            draftMessage.className = "error";
+                            return;
+                        }
+
+                        updateDraft(
+                            drafts,
+                            `/variants/${draft.id}/${decision}`, { method: "POST" },
+                            decision === "approve" ?
+                            "Draft approved." :
+                            "Draft rejected. Edit and save it to request fresh approval.",
+                        );
+                    });
+
+                    actions.append(button);
+                }
+            }
+
+            card.append(label, editor, count, actions);
+
+            if (draft.status === "approved") {
+                const scheduleLabel = element("label", "Publish date and time");
+                scheduleLabel.htmlFor = `schedule-${draft.id}`;
+
+                const scheduleTime = document.createElement("input");
+                scheduleTime.id = `schedule-${draft.id}`;
+                scheduleTime.type = "datetime-local";
+                scheduleTime.step = "60";
+
+                const scheduleButton = element("button", "Schedule");
+                scheduleButton.type = "button";
+
+                const scheduleNote = element(
+                    "p",
+                    draft.platform === "mastodon" ?
+                    "Uses local time. With the Mastodon adapter, this publishes to your connected account." :
+                    "Uses local time. The saved publisher adapter handles publication.",
+                    "meta",
+                );
+
+                scheduleButton.addEventListener("click", () => {
+                    if (editor.value !== draft.text) {
+                        draftMessage.textContent =
+                            "Save caption changes and approve them before scheduling.";
+                        draftMessage.className = "error";
+                        return;
+                    }
+
+                    scheduleDraft(draft, scheduleTime, card);
+                });
+
+                card.append(
+                    scheduleLabel,
+                    scheduleTime,
+                    scheduleNote,
+                    scheduleButton,
+                );
+            }
+
+        } else {
+            card.append(element("p", draft.text));
+        }
+
+        draftsContainer.append(card);
+    }
+
+    generateButton.disabled = drafts.length > 0;
+}
+
+async function updateDraft(drafts, url, options, successMessage) {
+    if (detailBusy) return;
+
+    detailBusy = true;
+    draftMessage.className = "";
+    draftMessage.textContent = "Saving…";
+
+    const controls = Array.from(
+        draftsContainer.querySelectorAll("button, textarea"),
+    );
+    const previousStates = controls.map((control) => control.disabled);
+    controls.forEach((control) => {
+        control.disabled = true;
+    });
+
+    try {
+        const updated = await requestJson(url, options);
+
+        // Preserve any unsaved captions in the other cards.
+        const unsaved = new Map();
+        for (const draft of drafts) {
+            const editor = document.getElementById(`caption-${draft.id}`);
+            if (editor && draft.id !== updated.id) {
+                unsaved.set(draft.id, editor.value);
+            }
+        }
+
+        renderDrafts(
+            drafts.map((draft) => draft.id === updated.id ? updated : draft),
+        );
+
+        for (const [id, text] of unsaved) {
+            const editor = document.getElementById(`caption-${id}`);
+            if (editor) {
+                editor.value = text;
+                editor.dispatchEvent(new Event("input"));
+            }
+        }
+
+        draftMessage.textContent = successMessage;
+    } catch (error) {
+        draftMessage.textContent = error.message;
+        draftMessage.className = "error";
+    } finally {
+        controls.forEach((control, index) => {
+            control.disabled = previousStates[index];
+        });
+        detailBusy = false;
+    }
+}
+
+async function openArticle(postId) {
+    if (detailBusy) return;
+
+    detailBusy = true;
+    selectedArticleId = null;
+    generateButton.disabled = true;
+    detailSection.hidden = false;
+
+    document.getElementById("detail-heading").textContent =
+        `Article #${postId}`;
+    document.getElementById("detail-source").textContent = "";
+    document.getElementById("detail-content").textContent = "";
+    draftsContainer.replaceChildren();
+
+    draftMessage.className = "";
+    draftMessage.textContent = "Loading article and drafts…";
+
+    try {
+        const [post, drafts] = await Promise.all([
+            requestJson(`/posts/${postId}`),
+            requestJson(`/posts/${postId}/variants`),
+        ]);
+
+        document.getElementById("detail-source").textContent =
+            post.source_url || "Pasted Markdown";
+        document.getElementById("detail-content").textContent = post.markdown;
+
+        selectedArticleId = postId;
+        renderDrafts(drafts);
+        draftMessage.textContent = drafts.length ?
+            `Loaded ${drafts.length} existing drafts.` :
+            "Ready to generate platform drafts.";
+
+        detailSection.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (error) {
+        draftMessage.textContent = error.message;
+        draftMessage.className = "error";
+    } finally {
+        detailBusy = false;
+    }
+}
+
+generateButton.addEventListener("click", async() => {
+    if (detailBusy || selectedArticleId === null) return;
+
+    detailBusy = true;
+    generateButton.disabled = true;
+    draftMessage.className = "";
+    draftMessage.textContent = "Generating drafts…";
+
+    try {
+        const drafts = await requestJson(
+            `/posts/${selectedArticleId}/variants`, { method: "POST" },
+        );
+
+        renderDrafts(drafts);
+        draftMessage.textContent = `Generated ${drafts.length} platform drafts.`;
+    } catch (error) {
+        draftMessage.textContent =
+            `${error.message} Reopen the article to check saved drafts before retrying.`;
+        draftMessage.className = "error";
+    } finally {
+        detailBusy = false;
+    }
+});
+
+async function scheduleDraft(draft, timeInput, card) {
+    if (detailBusy) return;
+
+    draftMessage.className = "";
+
+    const date = new Date(timeInput.value);
+
+    if (!timeInput.value || Number.isNaN(date.getTime())) {
+        draftMessage.textContent = "Choose a valid publish date and time.";
+        draftMessage.className = "error";
+        return;
+    }
+
+    if (date.getTime() <= Date.now()) {
+        draftMessage.textContent = "Publish time must be in the future.";
+        draftMessage.className = "error";
+        return;
+    }
+
+    detailBusy = true;
+    draftMessage.textContent = "Scheduling…";
+
+    const controls = Array.from(
+        draftsContainer.querySelectorAll("button, textarea, input"),
+    );
+    const previousStates = controls.map((control) => control.disabled);
+    controls.forEach((control) => {
+        control.disabled = true;
+    });
+
+    let scheduled = false;
+
+    try {
+        const job = await requestJson(`/variants/${draft.id}/schedule`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                scheduled_at: date.toISOString(),
+            }),
+        });
+
+        scheduled = true;
+
+        card.append(
+            element(
+                "p",
+                `Job #${job.id} scheduled for ${date.toLocaleString()} · adapter: ${job.adapter}`,
+                "meta",
+            ),
+        );
+
+        draftMessage.textContent =
+            `Variant #${draft.id} scheduled. Keep the application and worker running.`;
+
+        offsets.jobs = 0;
+        await refresh(["jobs"]);
+    } catch (error) {
+        draftMessage.textContent = error.message;
+        draftMessage.className = "error";
+    } finally {
+        controls.forEach((control, index) => {
+            control.disabled = previousStates[index];
+        });
+
+        if (scheduled) {
+            card.querySelectorAll("button, textarea, input").forEach((control) => {
+                control.disabled = true;
+            });
+        }
+
+        detailBusy = false;
+    }
+}
+
+document.getElementById("job-status").addEventListener("change", () => {
+    offsets.jobs = 0;
+    refresh(["jobs"]);
+});
+
+function addReconciliationForm(card, job) {
+    const form = document.createElement("form");
+    const fields = document.createElement("fieldset");
+    const legend = element("legend", "Resolve publishing outcome");
+
+    const resolutionLabel = element("label", "Verified outcome");
+    resolutionLabel.htmlFor = `resolution-${job.id}`;
+
+    const resolution = document.createElement("select");
+    resolution.id = `resolution-${job.id}`;
+
+    resolution.append(new Option("Confirmed not published", "not_published"));
+
+    if (job.status !== "blocked_configuration") {
+        resolution.append(new Option("Confirmed published", "published"));
+    }
+
+    const publishedDetails = document.createElement("div");
+
+    const postLabel = element("label", "Provider post ID");
+    postLabel.htmlFor = `provider-post-${job.id}`;
+
+    const postId = document.createElement("input");
+    postId.id = `provider-post-${job.id}`;
+    postId.type = "text";
+
+    const urlLabel = element("label", "Publication URL");
+    urlLabel.htmlFor = `publication-url-${job.id}`;
+
+    const url = document.createElement("input");
+    url.id = `publication-url-${job.id}`;
+    url.type = "url";
+    url.placeholder = "https://your-server.example/@account/post-id";
+
+    publishedDetails.append(postLabel, postId, urlLabel, url);
+
+    const confirmationLabel = document.createElement("label");
+    confirmationLabel.className = "confirmation";
+
+    const confirmation = document.createElement("input");
+    confirmation.type = "checkbox";
+    confirmation.required = true;
+
+    confirmationLabel.append(
+        confirmation,
+        document.createTextNode(
+            " I checked the provider and confirmed this outcome.",
+        ),
+    );
+
+    const submit = element("button", "Record resolution");
+    submit.type = "submit";
+
+    const feedback = element("p", "");
+    feedback.setAttribute("role", "status");
+    feedback.setAttribute("aria-live", "polite");
+
+    function updateResolution() {
+        const published = resolution.value === "published";
+        publishedDetails.hidden = !published;
+        postId.disabled = !published;
+        postId.required = published;
+        url.disabled = !published;
+        url.required = published;
+        confirmation.checked = false;
+    }
+
+    resolution.addEventListener("change", updateResolution);
+    updateResolution();
+
+    fields.append(
+        legend,
+        element(
+            "p",
+            "Record the verified result. This does not send a new post.",
+            "meta",
+        ),
+        resolutionLabel,
+        resolution,
+        publishedDetails,
+        confirmationLabel,
+        submit,
+    );
+    form.append(fields, feedback);
+    card.append(form);
+
+    let saving = false;
+
+    form.addEventListener("submit", async(event) => {
+        event.preventDefault();
+        if (saving) return;
+
+        const body = { resolution: resolution.value };
+
+        if (resolution.value === "published") {
+            if (!postId.value.trim()) {
+                feedback.textContent = "Enter the provider post ID.";
+                return;
+            }
+
+            body.provider_post_id = postId.value.trim();
+            body.url = url.value.trim();
+        }
+
+        saving = true;
+        fields.disabled = true;
+        feedback.textContent = "Recording resolution…";
+
+        try {
+            await requestJson(`/publish-jobs/${job.id}/reconcile`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+            });
+
+            feedback.textContent = "Resolution recorded.";
+            offsets.history = 0;
+            await refresh(["jobs", "history"]);
+        } catch (error) {
+            feedback.textContent = error.message;
+            fields.disabled = false;
+        } finally {
+            saving = false;
+        }
+    });
+}

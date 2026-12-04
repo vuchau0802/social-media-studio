@@ -1,0 +1,191 @@
+:root {
+    font-family: system-ui, sans-serif;
+    color: #172b3a;
+    background: #f3f6f8;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    max-width: 1100px;
+    margin: auto;
+    padding: 32px 20px;
+}
+
+header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+}
+
+h1 {
+    margin: 4px 0;
+}
+
+h2 {
+    margin-top: 0;
+}
+
+.eyebrow {
+    color: #176b60;
+    font-weight: 700;
+}
+
+main {
+    display: grid;
+    gap: 24px;
+}
+
+section {
+    background: white;
+    border: 1px solid #dce5eb;
+    border-radius: 16px;
+    padding: 24px;
+}
+
+article {
+    padding: 16px 0;
+    border-top: 1px solid #e5ebef;
+}
+
+article h3 {
+    margin: 0 0 8px;
+}
+
+article p {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.meta {
+    color: #526574;
+    font-size: 0.9rem;
+}
+
+button {
+    padding: 10px 16px;
+    border: 1px solid #176b60;
+    border-radius: 8px;
+    background: #176b60;
+    color: white;
+    cursor: pointer;
+}
+
+button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+button:focus-visible {
+    outline: 3px solid #db9d25;
+    outline-offset: 3px;
+}
+
+nav {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 16px;
+}
+
+#message {
+    margin: 0;
+}
+
+#message.error {
+    color: #a32626;
+}
+
+@media (max-width: 600px) {
+    header {
+        align-items: flex-start;
+    }
+    section {
+        padding: 16px;
+    }
+}
+
+label {
+    display: block;
+    margin: 12px 0 6px;
+    font-weight: 600;
+}
+
+input,
+select,
+textarea {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid #b7c7d2;
+    border-radius: 8px;
+    background: white;
+    color: inherit;
+    font: inherit;
+}
+
+textarea {
+    resize: vertical;
+    min-height: 160px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+    outline: 3px solid #176b60;
+    outline-offset: 2px;
+}
+
+form button {
+    margin-top: 16px;
+}
+
+#save-message.error {
+    color: #a32626;
+}
+
+#detail-content {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: inherit;
+    max-height: 400px;
+    overflow-y: auto;
+}
+
+#draft-message.error {
+    color: #a32626;
+}
+
+.draft-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+fieldset {
+    min-width: 0;
+    margin-top: 20px;
+    padding: 16px;
+    border: 1px solid #b7c7d2;
+    border-radius: 8px;
+}
+
+legend {
+    padding: 0 6px;
+    font-weight: 600;
+}
+
+.confirmation {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.confirmation input {
+    width: auto;
+    margin-top: 4px;
+}
