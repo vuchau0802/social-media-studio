@@ -1,0 +1,43 @@
+name: social-media-studio
+
+x-studio: &studio
+  build: .
+  image: social-media-studio:local
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 35s
+  environment:
+    STUDIO_DB_PATH: /data/studio.db
+    MASTODON_BASE_URL: ${MASTODON_BASE_URL:-}
+    MASTODON_ACCESS_TOKEN: ${MASTODON_ACCESS_TOKEN:-}
+    PUBLISHER_MOCK_X: ${PUBLISHER_MOCK_X:-mock_x}
+    PUBLISHER_MOCK_LINKEDIN: ${PUBLISHER_MOCK_LINKEDIN:-mock_linkedin}
+    PUBLISHER_MASTODON: ${PUBLISHER_MASTODON:-mastodon}
+  volumes:
+    - studio-data:/data
+
+services:
+  api:
+    <<: *studio
+    ports:
+      - "127.0.0.1:8002:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3).close()"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  worker:
+    <<: *studio
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  studio-data:

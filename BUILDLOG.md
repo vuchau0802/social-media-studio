@@ -120,6 +120,14 @@ Manual browser checks verified the following:
 
 The demo server was stopped and the process-level `STUDIO_DB_PATH` override removed afterward. The original application database was unchanged by the reconciliation demo. The historical uncertainty message remains visible alongside the successful reconciliation result.
 
+## Docker follow-up: December 3, 2026
+
+Added `Dockerfile`, `.dockerignore`, and `compose.yaml` using instructions supplied by Codex that I applied locally. The Python 3.14 image runs as an unprivileged user. Compose starts separate API and worker containers, waits for the API health check before starting the worker, and shares a named SQLite data volume. The API is exposed on localhost port 8002. Credentials and local database files are excluded from the build context.
+
+Docker Desktop was installed but its Linux engine was initially stopped. After starting Docker Desktop, the build and startup completed: `docker compose ps` showed a healthy API and a running worker.
+
+Through the Docker dashboard, I saved article 1, generated drafts, approved a Mock X variant, and scheduled job 1. The worker published it successfully, and publish history linked to `/mock-publications/1` on port 8002. I then ran `docker compose down` followed by `docker compose up -d`. The API returned to healthy status, the worker restarted, and the dashboard still showed article 1, the published job, and its successful history entry. This verified persistence across container removal and recreation.
+
 ## Implementation decisions
 
 - Template generation keeps text generation deterministic and free of model API costs.

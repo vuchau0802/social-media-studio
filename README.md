@@ -107,6 +107,33 @@ In another PowerShell window at the repository root, run the seed command.
 
 Each run creates a fresh sample article and three platform drafts, then prints their IDs and content as JSON. Every generated variant starts as `draft`.
 
+## Run with Docker Compose
+
+Start Docker Desktop with its Linux engine running, then run these commands from the repository root:
+
+```powershell
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps
+```
+
+Open [the Docker dashboard](http://127.0.0.1:8002/dashboard) or [the Docker API documentation](http://127.0.0.1:8002/docs). The API is published on localhost port 8002, allowing the local Python application to keep using port 8000. The worker starts after the API health check succeeds. Each container runs as the unprivileged `studio` user and has a 35-second shutdown grace period.
+
+Both containers use `/data/studio.db` in the shared `studio-data` named volume. Docker starts with its own database; the checkout's `studio.db` is separate. Articles, drafts, jobs, and history persist across `docker compose down` and `docker compose up -d`.
+
+Compose reads the Mastodon settings and publisher overrides from the process environment or the root `.env` file and passes the selected values into both containers. It sets `STUDIO_DB_PATH=/data/studio.db` for this deployment. The Docker build excludes local credentials and database files. Real Mastodon scheduling uses the configured account; Mock X can be used for a local publishing check.
+
+Inspect recent logs or stop the stack with:
+
+```powershell
+docker compose logs --tail 60 api worker
+docker compose down
+```
+
+After changing application code or dependencies, rebuild and start with `docker compose up --build -d`. Browser assets are included in the image, so dashboard code changes also require rebuilding.
+
+Docker publishing and persistence were manually verified: a Mock X job published successfully through the dashboard, its preview opened, and its article, job, and history remained after removing and recreating the containers.
+
 ## Ingest an article
 
 `POST /posts` accepts exactly one of `markdown` or `url`. Existing Markdown requests use the same format.
@@ -333,4 +360,7 @@ scripts/
   verify_mastodon.py      Account credential verification
 tests/                    Automated regression tests
 main.py                   Uvicorn entry point
+Dockerfile                Python image running as an unprivileged user
+compose.yaml              API and worker services with shared persistent storage
+.dockerignore             Files excluded from the Docker build context
 ```

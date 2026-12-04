@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+.env
+.env.*
+!.env.example
+**/__pycache__
+**/*.pyc
+*.db
+*.db-*
+*.pdf
+New Text Document.txt
+py
