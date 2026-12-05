@@ -128,6 +128,14 @@ Docker Desktop was installed but its Linux engine was initially stopped. After s
 
 Through the Docker dashboard, I saved article 1, generated drafts, approved a Mock X variant, and scheduled job 1. The worker published it successfully, and publish history linked to `/mock-publications/1` on port 8002. I then ran `docker compose down` followed by `docker compose up -d`. The API returned to healthy status, the worker restarted, and the dashboard still showed article 1, the published job, and its successful history entry. This verified persistence across container removal and recreation.
 
+## CI and health checks follow-up: December 4, 2026
+
+GitHub Actions passed all three configured checks: Python 3.14 tests on Ubuntu, Python 3.14 tests on Windows, and Docker build and startup. The Docker job builds the image, runs the suite inside it, starts the API and worker, checks the dashboard HTTP response, collects logs, and stops the containers.
+
+Added `/health` for API availability and `/ready` for database and publish-job table access, following Codex instructions that I applied locally. Readiness returns HTTP 503 with a generic response on database errors. The Docker health check now calls `/ready`. Three HTTP regression tests cover database-independent liveness, successful readiness, and failure responses that omit private error details.
+
+All 77 automated tests passed locally. After rebuilding Docker, the API was healthy and the worker was running. Manual requests on port 8002 returned `ok` from `/health` and `ready` from `/ready`. This checks API and database readiness; it does not establish worker activity or provider connectivity.
+
 ## Implementation decisions
 
 - Template generation keeps text generation deterministic and free of model API costs.

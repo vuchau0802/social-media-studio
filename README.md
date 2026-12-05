@@ -6,7 +6,7 @@ Social Media Studio turns a blog post into platform-specific drafts that a human
 
 URL and Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. A browser dashboard supports ingestion, draft editing and review, scheduling, job filtering, publication links, and manual reconciliation. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
 
-The current test suite contains 74 tests. The latest automated run passed all 74. Dashboard workflows were also checked manually in the browser.
+The current test suite contains 77 tests. The latest automated run passed all 77. Dashboard workflows were also checked manually in the browser.
 
 The combined launcher has been manually verified on Windows. After `Ctrl+C`, port `8000` was closed and the worker process had exited.
 
@@ -310,10 +310,25 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/publish-history?job_id=4&limit=20&
     ConvertTo-Json -Depth 5
 ```
 
+## Health checks
+
+`GET /health` returns HTTP 200 with `{"status":"ok"}` when the API responds. It does not access the database.
+
+`GET /ready` queries the SQLite publish-job table and returns HTTP 200 with `{"status":"ready"}` when that query succeeds. Database access errors return HTTP 503 with `{"status":"unavailable"}`; the response omits internal error details. Docker uses `/ready` for its API health check before starting the worker. These endpoints check the API and database, not the worker's activity or provider credentials.
+
+With Docker running, check both endpoints:
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8002/health'
+Invoke-RestMethod -Uri 'http://127.0.0.1:8002/ready'
+```
+
 ## API endpoints
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| GET | `/health` | Check API availability without accessing the database |
+| GET | `/ready` | Check database and publish-job table access |
 | GET | `/dashboard` | Open the browser campaign workspace |
 | POST | `/posts` | Fetch a public URL or store pasted Markdown |
 | GET | `/posts` | List article previews with limit and offset pagination |

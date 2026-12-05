@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from textwrap import dedent
 from unittest.mock import Mock, patch
-
+import sqlite3
 import httpx
 
 from app import database
@@ -503,3 +503,28 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
         ):
             response = await self.client.get(f"/publish-jobs?{query}")
             self.assertEqual(response.status_code, 422)
+
+    async def test_health_does_not_require_database(self):
+        with patch("app.routes.health.connect_db") as connect:
+            response = await self.client.get("/health")
+
+        connect.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+
+    async def test_readiness_accepts_initialized_database(self):
+        response = await self.client.get("/ready")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ready"})
+
+    async def test_readiness_hides_database_failure_details(self):
+        with patch(
+            "app.routes.health.connect_db",
+            side_effect=sqlite3.OperationalError("private database details"),
+        ):
+            response = await self.client.get("/ready")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": "unavailable"})
+        self.assertNotIn("private database details", response.text)

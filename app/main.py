@@ -10,6 +10,7 @@ from app.routes.publishing import router as publishing_router
 from app.routes.variants import router as variants_router
 from app.services.posts import PostNotFoundError
 from fastapi.staticfiles import StaticFiles
+from app.routes.health import router as health_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -21,6 +22,7 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(posts_router)
 app.include_router(variants_router)
 app.include_router(publishing_router)
+app.include_router(health_router)
 
 
 @app.exception_handler(PostNotFoundError)
