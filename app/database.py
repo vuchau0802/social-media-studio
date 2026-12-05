@@ -184,3 +184,10 @@ def init_db():
                     url TEXT
                 )
             """)
+
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS worker_heartbeats (
+                    worker_id TEXT PRIMARY KEY,
+                    last_seen REAL NOT NULL
+                )
+            """)

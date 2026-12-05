@@ -1,7 +1,10 @@
 import logging
 import signal
 from threading import Event
+import sqlite3
+from uuid import uuid4
 
+from app.repositories.heartbeats import record_heartbeat, remove_heartbeat
 from app.database import init_db
 from app.publishers.errors import (
     AmbiguousPublishError, ConfigurationError, PublishError,
@@ -141,15 +144,20 @@ def main():
         signal.signal(stop_signal, request_stop)
 
     init_db()
+    worker_id = str(uuid4())
     logger.info("Worker started.")
 
     try:
         while not stop_event.is_set():
+            record_heartbeat(worker_id)
             if not run_once(stop_event):
                 stop_event.wait(2)
     finally:
+        try:
+            remove_heartbeat(worker_id)
+        except (sqlite3.Error, OSError):
+            logger.warning("Could not remove worker heartbeat during shutdown.")
         logger.info("Worker stopped.")
-
 
 if __name__ == "__main__":
     main()

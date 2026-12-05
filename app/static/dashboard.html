@@ -20,6 +20,16 @@
     </header>
 
     <main>
+        <section aria-labelledby="system-heading">
+            <h2 id="system-heading">System status</h2>
+            <div class="system-status" aria-live="polite">
+                <p>API: <strong id="api-status">Not checked</strong></p>
+                <p>Database: <strong id="database-status">Not checked</strong></p>
+                <p>Worker: <strong id="worker-status">Not checked</strong></p>
+            </div>
+            <p class="meta">Status updates when you load the page or click Refresh.</p>
+        </section>
+
         <section aria-labelledby="create-heading">
             <h2 id="create-heading">New article</h2>
 

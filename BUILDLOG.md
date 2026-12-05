@@ -136,6 +136,18 @@ Added `/health` for API availability and `/ready` for database and publish-job t
 
 All 77 automated tests passed locally. After rebuilding Docker, the API was healthy and the worker was running. Manual requests on port 8002 returned `ok` from `/health` and `ready` from `/ready`. This checks API and database readiness; it does not establish worker activity or provider connectivity.
 
+## Worker heartbeat follow-up: December 4, 2026
+
+Added a worker-heartbeat table and repository, a unique ID per running worker, heartbeat recording before each publishing-loop iteration, and cleanup during cooperative shutdown. `/worker-health` reports whether at least one worker has a recent heartbeat. It returns a generic HTTP 503 response when no recent heartbeat exists or the database cannot be queried. Docker's API health check continues using `/ready` to avoid making API startup depend on an already-running worker.
+
+The suite passed all 84 tests. New tests cover missing, recent, and stale heartbeats; independent heartbeat removal for multiple workers; and worker-health HTTP responses. After rebuilding Docker, `/worker-health` returned `active`. The worker container was stopped and restarted, and a subsequent request again returned `active`. Codex supplied the implementation steps that I applied locally and updated the documentation afterward.
+
+## Dashboard system status follow-up: December 4, 2026
+
+Added a System status panel showing API availability, database readiness, and recent worker activity. The dashboard calls `/health`, `/ready`, and `/worker-health` on page load and refresh, with a five-second timeout per request. Each indicator includes text as well as color.
+
+After rebuilding Docker, I stopped the worker and clicked Refresh. The dashboard showed API Available, Database Ready, and Worker No recent heartbeat. After restarting the worker and refreshing again, Worker returned to Active while API and database remained healthy. Codex supplied the implementation instructions that I applied locally and then updated the README and build log.
+
 ## Implementation decisions
 
 - Template generation keeps text generation deterministic and free of model API costs.

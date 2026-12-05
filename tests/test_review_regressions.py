@@ -25,6 +25,11 @@ from app.publishers.mock import MockXPublisher
 from app.repositories.jobs import insert_job, reconcile_job
 from app.repositories.worker import claim_due_job, finish_attempt, mark_dispatch_started
 from app.worker import main as worker_main, run_once
+from app.repositories.heartbeats import (
+    has_active_worker,
+    record_heartbeat,
+    remove_heartbeat,
+)
 
 
 class DatabaseFixture:
@@ -528,3 +533,57 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json(), {"status": "unavailable"})
         self.assertNotIn("private database details", response.text)
+
+    async def test_worker_health_accepts_recent_heartbeat(self):
+        record_heartbeat("http-worker")
+
+        response = await self.client.get("/worker-health")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "active"})
+
+    async def test_worker_health_reports_missing_heartbeat(self):
+        response = await self.client.get("/worker-health")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json(),
+            {"status": "no_recent_heartbeat"},
+        )
+
+    async def test_worker_health_hides_database_failure_details(self):
+        with patch(
+            "app.routes.health.has_active_worker",
+            side_effect=sqlite3.OperationalError("private database details"),
+        ):
+            response = await self.client.get("/worker-health")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": "unavailable"})
+
+class WorkerHeartbeatTests(DatabaseFixture, unittest.TestCase):
+    def test_no_heartbeat_means_no_active_worker(self):
+        self.assertFalse(has_active_worker())
+
+    def test_recent_heartbeat_marks_worker_active(self):
+        with patch("app.repositories.heartbeats.time.time", return_value=1000):
+            record_heartbeat("worker-one")
+            self.assertTrue(has_active_worker())
+
+    def test_stale_heartbeat_does_not_mark_worker_active(self):
+        with patch("app.repositories.heartbeats.time.time", return_value=1000):
+            record_heartbeat("worker-one")
+
+        with patch("app.repositories.heartbeats.time.time", return_value=1061):
+            self.assertFalse(has_active_worker())
+
+    def test_stopping_one_worker_preserves_another(self):
+        with patch("app.repositories.heartbeats.time.time", return_value=1000):
+            record_heartbeat("worker-one")
+            record_heartbeat("worker-two")
+
+            remove_heartbeat("worker-one")
+            self.assertTrue(has_active_worker())
+
+            remove_heartbeat("worker-two")
+            self.assertFalse(has_active_worker())

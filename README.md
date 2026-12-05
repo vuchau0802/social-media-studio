@@ -6,7 +6,7 @@ Social Media Studio turns a blog post into platform-specific drafts that a human
 
 URL and Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. A browser dashboard supports ingestion, draft editing and review, scheduling, job filtering, publication links, and manual reconciliation. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
 
-The current test suite contains 77 tests. The latest automated run passed all 77. Dashboard workflows were also checked manually in the browser.
+The current test suite contains 84 tests. The latest automated run passed all 84. Dashboard workflows were also checked manually in the browser.
 
 The combined launcher has been manually verified on Windows. After `Ctrl+C`, port `8000` was closed and the worker process had exited.
 
@@ -64,6 +64,8 @@ Open [interactive API documentation](http://127.0.0.1:8000/docs) to inspect the 
 ### Use the dashboard
 
 Open [the campaign workspace](http://127.0.0.1:8000/dashboard) with the API and worker running.
+
+The **System status** panel checks API availability, database readiness, and worker heartbeats on page load and refresh. A stopped worker displays **No recent heartbeat** while the API and database can remain healthy. Checks time out after five seconds and display **Could not check** if a response cannot be obtained. Click **Refresh** to update the indicators after restarting a service.
 
 1. Save an article using pasted Markdown or a public URL.
 2. Click **Open article** to read the stored source and load its existing drafts.
@@ -323,12 +325,23 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8002/health'
 Invoke-RestMethod -Uri 'http://127.0.0.1:8002/ready'
 ```
 
+`GET /worker-health` separately checks for a worker heartbeat recorded within the last 60 seconds. It returns HTTP 200 with `{"status":"active"}` when at least one worker has reported recently, HTTP 503 with `{"status":"no_recent_heartbeat"}` when none has, and HTTP 503 with `{"status":"unavailable"}` on database access errors.
+
+Each worker records its own heartbeat before each publishing-loop iteration and removes it on cooperative shutdown. Idle workers report about every two seconds. An abrupt exit or a loop that stops advancing is detected after the heartbeat expires. A recent heartbeat indicates loop activity, not successful provider connectivity. Docker's API health check remains on `/ready` so the worker can start after API initialization.
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8002/worker-health'
+```
+
+To check the stopped state, run `docker compose stop worker`, then open [worker health](http://127.0.0.1:8002/worker-health) in the browser. Restart with `docker compose start worker` and refresh after a few seconds. PowerShell's `Invoke-RestMethod` reports HTTP 503 as an error when no worker is active.
+
 ## API endpoints
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Check API availability without accessing the database |
 | GET | `/ready` | Check database and publish-job table access |
+| GET | `/worker-health` | Check for a recent publishing-worker heartbeat |
 | GET | `/dashboard` | Open the browser campaign workspace |
 | POST | `/posts` | Fetch a public URL or store pasted Markdown |
 | GET | `/posts` | List article previews with limit and offset pagination |

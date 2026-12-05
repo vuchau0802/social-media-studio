@@ -189,3 +189,21 @@ legend {
     width: auto;
     margin-top: 4px;
 }
+
+.system-status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 32px;
+}
+
+.system-status [data-state="healthy"] {
+    color: #176b60;
+}
+
+.system-status [data-state="unhealthy"] {
+    color: #a32626;
+}
+
+.system-status [data-state="checking"] {
+    color: #526574;
+}

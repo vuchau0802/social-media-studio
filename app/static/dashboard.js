@@ -159,7 +159,10 @@ async function refresh(kinds = Object.keys(offsets)) {
     message.className = "";
     message.textContent = "Loading…";
 
-    const results = await Promise.allSettled(kinds.map(load));
+    const results = await Promise.allSettled([
+        ...kinds.map(load),
+        loadSystemStatus(),
+    ]);
     const errors = results
         .filter((result) => result.status === "rejected")
         .map((result) => result.reason.message);
@@ -747,4 +750,59 @@ function addReconciliationForm(card, job) {
             saving = false;
         }
     });
+}
+
+async function loadSystemStatus() {
+    const checks = [{
+            id: "api-status",
+            path: "/health",
+            expected: "ok",
+            healthyText: "Available",
+        },
+        {
+            id: "database-status",
+            path: "/ready",
+            expected: "ready",
+            healthyText: "Ready",
+        },
+        {
+            id: "worker-status",
+            path: "/worker-health",
+            expected: "active",
+            healthyText: "Active",
+        },
+    ];
+
+    await Promise.all(checks.map(async(check) => {
+        const indicator = document.getElementById(check.id);
+        indicator.textContent = "Checking…";
+        indicator.dataset.state = "checking";
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+
+        try {
+            const response = await fetch(check.path, {
+                signal: controller.signal,
+                cache: "no-store",
+            });
+            const result = await response.json();
+
+            if (response.ok && result.status === check.expected) {
+                indicator.textContent = check.healthyText;
+                indicator.dataset.state = "healthy";
+            } else {
+                indicator.textContent =
+                    result.status === "no_recent_heartbeat" ?
+                    "No recent heartbeat" :
+                    "Unavailable";
+                indicator.dataset.state = "unhealthy";
+            }
+        } catch {
+            indicator.textContent = "Could not check";
+            indicator.dataset.state = "unhealthy";
+        } finally {
+            clearTimeout(timeout);
+        }
+    }));
 }
