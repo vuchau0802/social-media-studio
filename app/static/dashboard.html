@@ -5,8 +5,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Social Media Studio</title>
-    <link rel="stylesheet" href="/static/dashboard.css">
-    <script src="/static/dashboard.js" defer></script>
+    <link rel="stylesheet" href="/static/dashboard.css?v=publishing-overview-1">
+    <script src="/static/dashboard.js?v=publishing-overview-1" defer></script>
 </head>
 
 <body>
@@ -28,6 +28,34 @@
                 <p>Worker: <strong id="worker-status">Not checked</strong></p>
             </div>
             <p class="meta">Status updates when you load the page or click Refresh.</p>
+        </section>
+
+        <section aria-labelledby="summary-heading">
+            <h2 id="summary-heading">Publishing overview</h2>
+            <p class="meta">Totals across all jobs, independent of list filters.</p>
+            <dl class="summary-grid">
+                <div>
+                    <dt>Total jobs</dt>
+                    <dd id="summary-total">—</dd>
+                </div>
+                <div>
+                    <dt>Pending</dt>
+                    <dd id="summary-pending">—</dd>
+                </div>
+                <div>
+                    <dt>Processing</dt>
+                    <dd id="summary-processing">—</dd>
+                </div>
+                <div>
+                    <dt>Published</dt>
+                    <dd id="summary-published">—</dd>
+                </div>
+                <div>
+                    <dt>Needs attention</dt>
+                    <dd id="summary-attention">—</dd>
+                </div>
+            </dl>
+            <p id="summary-message" role="status" aria-live="polite"></p>
         </section>
 
         <section aria-labelledby="create-heading">

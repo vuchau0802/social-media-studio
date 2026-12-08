@@ -6,7 +6,7 @@ Social Media Studio turns a blog post into platform-specific drafts that a human
 
 URL and Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. A browser dashboard supports ingestion, draft editing and review, scheduling, job filtering, publication links, and manual reconciliation. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
 
-The current test suite contains 84 tests. The latest automated run passed all 84. Dashboard workflows were also checked manually in the browser.
+The current test suite contains 86 tests. The latest automated run passed all 86. Dashboard workflows were also checked manually in the browser.
 
 The combined launcher has been manually verified on Windows. After `Ctrl+C`, port `8000` was closed and the worker process had exited.
 
@@ -66,6 +66,8 @@ Open [interactive API documentation](http://127.0.0.1:8000/docs) to inspect the 
 Open [the campaign workspace](http://127.0.0.1:8000/dashboard) with the API and worker running.
 
 The **System status** panel checks API availability, database readiness, and worker heartbeats on page load and refresh. A stopped worker displays **No recent heartbeat** while the API and database can remain healthy. Checks time out after five seconds and display **Could not check** if a response cannot be obtained. Click **Refresh** to update the indicators after restarting a service.
+
+The **Publishing overview** panel shows total, pending, processing, and published jobs plus jobs needing attention. It counts all jobs in the database, independently of list filters and pagination. Needs attention includes `failed`, `needs_reconciliation`, and `blocked_configuration`. Totals update on page load and refresh. Failed requests clear the displayed totals and show an error instead of retaining old values.
 
 1. Save an article using pasted Markdown or a public URL.
 2. Click **Open article** to read the stored source and load its existing drafts.
@@ -335,6 +337,15 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8002/worker-health'
 
 To check the stopped state, run `docker compose stop worker`, then open [worker health](http://127.0.0.1:8002/worker-health) in the browser. Restart with `docker compose start worker` and refresh after a few seconds. PowerShell's `Invoke-RestMethod` reports HTTP 503 as an error when no worker is active.
 
+## Publishing totals
+
+`GET /publish-summary` returns `total`, a `by_status` object with counts for each job status, and `needs_attention`. Counts describe jobs rather than publishing attempts, so retries do not inflate the total. Empty databases return zero counts.
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8002/publish-summary' |
+    ConvertTo-Json -Depth 5
+```
+
 ## API endpoints
 
 | Method | Path | Purpose |
@@ -355,6 +366,7 @@ To check the stopped state, run `docker compose stop worker`, then open [worker 
 | GET | `/mock-publications/{publication_id}` | Retrieve a mock preview |
 | GET | `/publish-history` | List publishing attempts |
 | GET | `/publish-jobs` | List jobs with limit, offset, status, and platform filters |
+| GET | `/publish-summary` | Retrieve job totals by status and the number needing attention |
 | POST | `/publish-jobs/{job_id}/reconcile` | Record the provider-confirmed outcome of a failed or ambiguous job |
 
 Missing records return `404`. Input validation errors return `422`. Workflow conflicts, including scheduling an unapproved variant or editing scheduled text, return `409`.

@@ -148,6 +148,14 @@ Added a System status panel showing API availability, database readiness, and re
 
 After rebuilding Docker, I stopped the worker and clicked Refresh. The dashboard showed API Available, Database Ready, and Worker No recent heartbeat. After restarting the worker and refreshing again, Worker returned to Active while API and database remained healthy. Codex supplied the implementation instructions that I applied locally and then updated the README and build log.
 
+## Publishing overview follow-up: December 7, 2026
+
+Added `/publish-summary` to count jobs by status across the database, with a total and a combined needs-attention count for failed, ambiguous, and configuration-blocked jobs. Two HTTP regression tests cover changing job counts and empty databases. All 86 automated tests passed, and the rebuilt Docker API returned one published job and zero jobs needing attention.
+
+Codex supplied the API and test instructions that I applied locally, then directly added the dashboard overview when requested. The overview uses the aggregate endpoint independently of list filters and pagination. It refreshes with the other dashboard panels, applies a five-second request timeout, and clears old values when a request fails.
+
+The initial browser view showed the new overview markup but no populated totals. The saved JavaScript included the request, so an older cached script was suspected. Codex added versioned asset URLs. After rebuilding and recreating the containers and reloading the page, the overview displayed Total jobs 1, Pending 0, Processing 0, Published 1, and Needs attention 0. System status remained Available, Ready, and Active.
+
 ## Implementation decisions
 
 - Template generation keeps text generation deterministic and free of model API costs.

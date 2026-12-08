@@ -207,3 +207,29 @@ legend {
 .system-status [data-state="checking"] {
     color: #526574;
 }
+
+.summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px;
+}
+
+.summary-grid > div {
+    padding: 16px;
+    border-radius: 10px;
+    background: #f3f6f8;
+}
+
+.summary-grid dt {
+    color: #526574;
+}
+
+.summary-grid dd {
+    margin: 8px 0 0;
+    font-size: 2rem;
+    font-weight: 700;
+}
+
+#summary-message.error {
+    color: #a32626;
+}

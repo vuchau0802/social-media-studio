@@ -114,6 +114,59 @@ function renderHistoryCard(card, row) {
     }
 }
 
+async function loadPublishSummary() {
+    const ids = [
+        "summary-total",
+        "summary-pending",
+        "summary-processing",
+        "summary-published",
+        "summary-attention",
+    ];
+    const message = document.getElementById("summary-message");
+
+    ids.forEach((id) => {
+        document.getElementById(id).textContent = "—";
+    });
+    message.className = "";
+    message.textContent = "Checking totals…";
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+
+    try {
+        const response = await fetch("/publish-summary", {
+            cache: "no-store",
+            signal: controller.signal,
+        });
+
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+
+        const summary = await response.json();
+        const values = [
+            summary.total,
+            summary.by_status.pending,
+            summary.by_status.processing,
+            summary.by_status.published,
+            summary.needs_attention,
+        ];
+
+        ids.forEach((id, index) => {
+            document.getElementById(id).textContent = String(values[index]);
+        });
+
+        message.textContent =
+            "Needs attention includes failed, ambiguous, and configuration-blocked jobs.";
+    } catch {
+        message.textContent = "Could not load publishing totals.";
+        message.className = "error";
+        throw new Error("Could not load publishing totals.");
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
 async function load(kind) {
     const parameters = new URLSearchParams({
         limit: String(pageSize + 1),
@@ -162,6 +215,7 @@ async function refresh(kinds = Object.keys(offsets)) {
     const results = await Promise.allSettled([
         ...kinds.map(load),
         loadSystemStatus(),
+        loadPublishSummary(),
     ]);
     const errors = results
         .filter((result) => result.status === "rejected")

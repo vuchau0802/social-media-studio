@@ -220,3 +220,38 @@ def list_jobs(
         ).fetchall()
 
     return [dict(row) for row in rows]
+
+def get_publish_summary() -> dict:
+    counts = {
+        "pending": 0,
+        "processing": 0,
+        "published": 0,
+        "failed": 0,
+        "needs_reconciliation": 0,
+        "blocked_configuration": 0,
+        "reconciled": 0,
+    }
+
+    with connect_db() as connection:
+        rows = connection.execute(
+            """
+            SELECT status, COUNT(*)
+            FROM publish_jobs
+            GROUP BY status
+            """
+        ).fetchall()
+
+    counts.update(dict(rows))
+
+    return {
+        "total": sum(counts.values()),
+        "by_status": counts,
+        "needs_attention": sum(
+            counts[status]
+            for status in (
+                "failed",
+                "needs_reconciliation",
+                "blocked_configuration",
+            )
+        ),
+    }

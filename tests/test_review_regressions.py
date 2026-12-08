@@ -561,6 +561,69 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json(), {"status": "unavailable"})
 
+    async def test_publish_summary_counts_jobs_and_attention(self):
+        response = await self.client.get("/publish-summary")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total"], 1)
+        self.assertEqual(response.json()["by_status"]["pending"], 1)
+        self.assertEqual(response.json()["needs_attention"], 0)
+
+        self.execute(
+            """
+            INSERT INTO publish_jobs (
+                variant_id, scheduled_at, platform,
+                text, idempotency_key, status
+            ) VALUES (
+                1, '2030-01-01T00:00:00+00:00', 'mock_x',
+                'Another job.', 'summary-test-key', 'failed'
+            )
+            """
+        )
+
+        response = await self.client.get("/publish-summary")
+        self.assertEqual(response.json()["total"], 2)
+        self.assertEqual(response.json()["by_status"]["failed"], 1)
+        self.assertEqual(response.json()["needs_attention"], 1)
+
+        self.execute(
+            """
+            UPDATE publish_jobs
+            SET status = 'needs_reconciliation'
+            WHERE id = 1
+            """
+        )
+
+        response = await self.client.get("/publish-summary")
+        self.assertEqual(
+            response.json(),
+            {
+                "total": 2,
+                "by_status": {
+                    "pending": 0,
+                    "processing": 0,
+                    "published": 0,
+                    "failed": 1,
+                    "needs_reconciliation": 1,
+                    "blocked_configuration": 0,
+                    "reconciled": 0,
+                },
+                "needs_attention": 2,
+            },
+        )
+
+    async def test_publish_summary_handles_empty_database(self):
+        self.execute("DELETE FROM publish_jobs")
+
+        response = await self.client.get("/publish-summary")
+
+        self.assertEqual(response.status_code, 200)
+        summary = response.json()
+        self.assertEqual(summary["total"], 0)
+        self.assertEqual(summary["needs_attention"], 0)
+        self.assertTrue(
+            all(count == 0 for count in summary["by_status"].values())
+        )
+
 class WorkerHeartbeatTests(DatabaseFixture, unittest.TestCase):
     def test_no_heartbeat_means_no_active_worker(self):
         self.assertFalse(has_active_worker())

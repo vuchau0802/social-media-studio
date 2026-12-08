@@ -4,11 +4,14 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.repositories.history import list_publish_history
 from app.repositories.mock_publications import find_publication
-from app.repositories.jobs import list_jobs, reconcile_job
+from app.repositories.jobs import get_publish_summary, list_jobs, reconcile_job
 from app.schemas import JobReconciliation
 
 router = APIRouter(tags=["publishing"])
 
+@router.get("/publish-summary")
+def publish_summary():
+    return get_publish_summary()
 
 @router.get("/mock-publications/{publication_id}")
 def get_mock_publication(publication_id: int):
