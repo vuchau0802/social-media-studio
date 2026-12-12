@@ -6,7 +6,7 @@ Social Media Studio turns a blog post into platform-specific drafts that a human
 
 URL and Markdown ingestion, template generation, review, persistent scheduling, mock publishing, publish history, and bounded retries are implemented. A browser dashboard supports ingestion, draft editing and review, scheduling, job filtering, publication links, and manual reconciliation. The Mastodon adapter has offline HTTP tests. Live credentials were verified, and an approved variant was successfully published to Mastodon through the scheduler.
 
-The current test suite contains 86 tests. The latest automated run passed all 86. Dashboard workflows were also checked manually in the browser.
+The current test suite contains 89 tests. The latest automated run passed all 89. Dashboard workflows were also checked manually in the browser.
 
 The combined launcher has been manually verified on Windows. After `Ctrl+C`, port `8000` was closed and the worker process had exited.
 
@@ -336,6 +336,20 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8002/worker-health'
 ```
 
 To check the stopped state, run `docker compose stop worker`, then open [worker health](http://127.0.0.1:8002/worker-health) in the browser. Restart with `docker compose start worker` and refresh after a few seconds. PowerShell's `Invoke-RestMethod` reports HTTP 503 as an error when no worker is active.
+
+## Request tracing
+
+Request middleware generates a UUID for each HTTP request and adds it to response headers as `X-Request-ID`. Successful requests and handled validation errors include this header. The `studio.requests` logger emits one JSON entry containing `event`, `request_id`, `method`, `route`, `status`, and `duration_ms`. The route is the matched pattern, such as `/posts/{post_id}`, or `unmatched` when no route is available.
+
+These structured entries exclude request bodies, query strings, and authorization headers. Uvicorn's own access logs appear separately alongside them.
+
+With Docker running, obtain a response ID and locate its matching log entry:
+
+```powershell
+$response = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8002/health'
+$response.Headers['X-Request-ID']
+docker compose logs --tail 20 api
+```
 
 ## Publishing totals
 

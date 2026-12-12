@@ -11,6 +11,7 @@ from app.routes.variants import router as variants_router
 from app.services.posts import PostNotFoundError
 from fastapi.staticfiles import StaticFiles
 from app.routes.health import router as health_router
+from app.request_logging import RequestLoggingMiddleware
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -19,6 +20,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(RequestLoggingMiddleware)
 app.include_router(posts_router)
 app.include_router(variants_router)
 app.include_router(publishing_router)

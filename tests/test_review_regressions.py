@@ -11,6 +11,8 @@ from textwrap import dedent
 from unittest.mock import Mock, patch
 import sqlite3
 import httpx
+import json
+from uuid import UUID
 
 from app import database
 from app.config import load_mastodon_settings
@@ -623,6 +625,51 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             all(count == 0 for count in summary["by_status"].values())
         )
+
+    async def test_request_ids_are_valid_and_unique(self):
+        first = await self.client.get("/health")
+        second = await self.client.get("/health")
+
+        first_id = first.headers["x-request-id"]
+        second_id = second.headers["x-request-id"]
+
+        self.assertEqual(UUID(first_id).version, 4)
+        self.assertEqual(UUID(second_id).version, 4)
+        self.assertNotEqual(first_id, second_id)
+
+    async def test_validation_errors_include_request_id(self):
+        response = await self.client.post(
+            "/posts",
+            json={"markdown": "   "},
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(
+            UUID(response.headers["x-request-id"]).version,
+            4,
+        )
+
+    async def test_request_logs_exclude_credentials_and_query(self):
+        with self.assertLogs("studio.requests", level="INFO") as captured:
+            response = await self.client.get(
+                "/health?access_token=private-query-value",
+                headers={"Authorization": "Bearer private-header-value"},
+            )
+
+        record = json.loads(captured.records[-1].getMessage())
+
+        self.assertEqual(record["event"], "http_request")
+        self.assertEqual(
+            record["request_id"],
+            response.headers["x-request-id"],
+        )
+        self.assertEqual(record["route"], "/health")
+        self.assertEqual(record["status"], 200)
+        self.assertGreaterEqual(record["duration_ms"], 0)
+
+        serialized = json.dumps(record)
+        self.assertNotIn("private-query-value", serialized)
+        self.assertNotIn("private-header-value", serialized)
 
 class WorkerHeartbeatTests(DatabaseFixture, unittest.TestCase):
     def test_no_heartbeat_means_no_active_worker(self):

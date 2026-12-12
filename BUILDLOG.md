@@ -156,6 +156,12 @@ Codex supplied the API and test instructions that I applied locally, then direct
 
 The initial browser view showed the new overview markup but no populated totals. The saved JavaScript included the request, so an older cached script was suspected. Codex added versioned asset URLs. After rebuilding and recreating the containers and reloading the page, the overview displayed Total jobs 1, Pending 0, Processing 0, Published 1, and Needs attention 0. System status remained Available, Ready, and Active.
 
+## Request logging follow-up: December 12, 2026
+
+Added ASGI request middleware following Codex instructions that I applied locally. It generates a fresh request UUID, attaches it to response headers, and records JSON request entries with the ID, method, matched route pattern, status, and elapsed milliseconds. Structured entries exclude request bodies, query strings, and authorization headers. Uvicorn access logs remain separate.
+
+Three regression tests cover valid and unique request IDs, headers on validation errors, and matching structured logs without supplied query or authorization secrets. All 89 tests passed locally. After rebuilding Docker, `/health` returned request ID `7cb56601-367e-472a-bd68-b075db406dfc`; the matching JSON log entry recorded HTTP 200 and 1.49 milliseconds. The API was healthy and the worker started successfully. Codex then updated the README and build log with these results.
+
 ## Implementation decisions
 
 - Template generation keeps text generation deterministic and free of model API costs.
