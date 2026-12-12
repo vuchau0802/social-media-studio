@@ -134,16 +134,11 @@ async function loadPublishSummary() {
     const timeout = setTimeout(() => controller.abort(), 5000);
 
     try {
-        const response = await fetch("/publish-summary", {
+        const summary = await requestJson("/publish-summary", {
             cache: "no-store",
             signal: controller.signal,
         });
 
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
-
-        const summary = await response.json();
         const values = [
             summary.total,
             summary.by_status.pending,
@@ -158,10 +153,10 @@ async function loadPublishSummary() {
 
         message.textContent =
             "Needs attention includes failed, ambiguous, and configuration-blocked jobs.";
-    } catch {
-        message.textContent = "Could not load publishing totals.";
+    } catch (error) {
+        message.textContent = `Could not load publishing totals. ${error.message}`;
         message.className = "error";
-        throw new Error("Could not load publishing totals.");
+        throw new Error(message.textContent);
     } finally {
         clearTimeout(timeout);
     }
@@ -178,13 +173,14 @@ async function load(kind) {
         if (status) parameters.set("status", status);
     }
 
-    const response = await fetch(`${endpoints[kind]}?${parameters}`);
-
-    if (!response.ok) {
-        throw new Error(`Could not load ${kind} (HTTP ${response.status}).`);
+    let data;
+    try {
+        data = await requestJson(`${endpoints[kind]}?${parameters}`, {
+            cache: "no-store",
+        });
+    } catch (error) {
+        throw new Error(`Could not load ${kind}. ${error.message}`);
     }
-
-    const data = await response.json();
     const rows = data.slice(0, pageSize);
     rows.hasMore = data.length > pageSize;
     render(kind, rows);
@@ -292,20 +288,11 @@ articleForm.addEventListener("submit", async(event) => {
         "Saving article…";
 
     try {
-        const response = await fetch("/posts", {
+        const result = await requestJson("/posts", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(useUrl ? { url: value } : { markdown: value }),
         });
-
-        const result = await response.json();
-
-        if (!response.ok) {
-            const detail = typeof result.detail === "string" ?
-                result.detail :
-                "Check your input and try again.";
-            throw new Error(detail);
-        }
 
         articleForm.reset();
         saveMessage.textContent = `Article #${result.id} saved.`;
@@ -330,22 +317,61 @@ const draftMessage = document.getElementById("draft-message");
 const draftsContainer = document.getElementById("drafts");
 
 async function requestJson(url, options = {}) {
-    const response = await fetch(url, options);
-    const result = await response.json();
+    const controller = new AbortController();
+    const callerSignal = options.signal;
+    const cancelFromCaller = () => controller.abort();
+    let reference = "";
 
-    if (!response.ok) {
-        let detail = `Request failed (HTTP ${response.status}).`;
-
-        if (typeof result.detail === "string") {
-            detail = result.detail;
-        } else if (result.detail) {
-            detail += ` ${JSON.stringify(result.detail)}`;
+    if (callerSignal) {
+        if (callerSignal.aborted) {
+            controller.abort();
+        } else {
+            callerSignal.addEventListener("abort", cancelFromCaller, { once: true });
         }
-
-        throw new Error(detail);
     }
 
-    return result;
+    const timeout = setTimeout(() => controller.abort(), 30000);
+
+    try {
+        const response = await fetch(url, {
+            ...options,
+            signal: controller.signal,
+        });
+        const requestId = response.headers.get("X-Request-ID");
+        reference = requestId ? ` Request ID: ${requestId}` : "";
+        const result = await response.json().catch(() => null);
+
+        if (!response.ok) {
+            let detail = `Request failed (HTTP ${response.status}).`;
+
+            if (result && typeof result.detail === "string") {
+                detail = result.detail;
+            } else if (result && result.detail) {
+                detail += ` ${JSON.stringify(result.detail)}`;
+            }
+
+            throw new Error(detail + reference);
+        }
+
+        if (result === null) {
+            throw new Error("The server returned an invalid JSON response." + reference);
+        }
+
+        return result;
+    } catch (error) {
+        if (controller.signal.aborted) {
+            throw new Error(
+                "Request timed out or was cancelled. Reload to check whether the action completed before retrying."
+                + reference,
+            );
+        }
+        throw error;
+    } finally {
+        clearTimeout(timeout);
+        if (callerSignal) {
+            callerSignal.removeEventListener("abort", cancelFromCaller);
+        }
+    }
 }
 
 function renderDrafts(drafts) {

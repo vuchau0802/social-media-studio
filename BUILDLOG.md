@@ -162,6 +162,18 @@ Added ASGI request middleware following Codex instructions that I applied locall
 
 Three regression tests cover valid and unique request IDs, headers on validation errors, and matching structured logs without supplied query or authorization secrets. All 89 tests passed locally. After rebuilding Docker, `/health` returned request ID `7cb56601-367e-472a-bd68-b075db406dfc`; the matching JSON log entry recorded HTTP 200 and 1.49 milliseconds. The API was healthy and the worker started successfully. Codex then updated the README and build log with these results.
 
+## Dashboard error tracing follow-up: December 12, 2026
+
+Codex updated the shared dashboard JSON request helper to include response request IDs in error messages and routed article creation through it. A partially edited optional-chaining expression had invalid spacing; this was corrected and JavaScript syntax checks passed. Manual Docker verification rejected a local source URL with HTTP 422. The dashboard displayed request ID `11089c17-bcec-43e0-a218-7a190cac7a07`, matching the POST `/posts` JSON log entry.
+
+Before committing, extended the same helper to article, job, and history list loading and publishing-summary requests. Loading errors retain their panel context and request ID. Versioned JavaScript URLs were updated so browsers fetch the revised script. Requests without a server response cannot provide a response ID.
+
+Added a 30-second timeout to shared JSON requests, preserving shorter caller cancellation limits and clearing timers and event listeners after completion. Timeout messages ask the operator to reload and check saved state before retrying because a server action may complete after the browser stops waiting. The client does not automatically retry mutations.
+
+Before the combined commit, Codex also disabled Uvicorn's duplicate access logs in the combined launcher and Docker image and updated the direct-start instructions to use the same flag. The structured request logger remains enabled and excludes query strings. Uvicorn startup and error logs remain available. The installed Uvicorn CLI was checked to confirm `--no-access-log` support.
+
+Added `scripts.verify_request_tracing` and a Docker CI step to check the running stack. The script sends a unique dummy query/header credential to `/health`, validates the response request ID, checks its matching structured log fields, and rejects logs containing the probe. This adds an integration check for response-to-log correlation and duplicate access-log privacy.
+
 ## Implementation decisions
 
 - Template generation keeps text generation deterministic and free of model API costs.

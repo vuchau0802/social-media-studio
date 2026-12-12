@@ -88,7 +88,7 @@ The dashboard uses static HTML, CSS, and JavaScript served by FastAPI. After cha
 In the first PowerShell window, run the following command and leave it running.
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn main:app --reload
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload --no-access-log
 ```
 
 ### Start the worker separately
@@ -341,7 +341,19 @@ To check the stopped state, run `docker compose stop worker`, then open [worker 
 
 Request middleware generates a UUID for each HTTP request and adds it to response headers as `X-Request-ID`. Successful requests and handled validation errors include this header. The `studio.requests` logger emits one JSON entry containing `event`, `request_id`, `method`, `route`, `status`, and `duration_ms`. The route is the matched pattern, such as `/posts/{post_id}`, or `unmatched` when no route is available.
 
-These structured entries exclude request bodies, query strings, and authorization headers. Uvicorn's own access logs appear separately alongside them.
+These structured entries exclude request bodies, query strings, and authorization headers. The combined launcher and Docker image disable Uvicorn's duplicate access logs with `--no-access-log`, so those startup methods do not emit raw request query strings in access entries. Uvicorn startup and error messages remain enabled. Use the same flag when starting Uvicorn directly, as shown in the setup instructions.
+
+Dashboard action errors display the response's request ID when available, including article ingestion, draft editing and review, scheduling, and reconciliation. Article, job, history, and publishing-total loading errors also retain the ID. Match it to `request_id` in the structured logs to investigate the failed request. Network failures without a server response have no response ID.
+
+Shared dashboard JSON requests time out after 30 seconds, while callers can impose a shorter limit, such as the publishing overview's five seconds. Timed-out requests are not automatically retried. The server may still complete an action after the browser stops waiting, so reload to inspect the saved result before submitting it again.
+
+With the Docker stack running, verify response-to-log correlation and access-log privacy using a fresh dummy credential probe:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.verify_request_tracing
+```
+
+The script makes a health request, validates its UUID4 response ID, locates the matching structured API log, and checks that its dummy query/header credential did not appear in the collected logs. The Docker CI job runs this check after startup.
 
 With Docker running, obtain a response ID and locate its matching log entry:
 

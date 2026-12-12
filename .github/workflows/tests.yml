@@ -70,6 +70,9 @@ jobs:
         run: |
           docker compose exec -T api python -c "import urllib.request; response = urllib.request.urlopen('http://127.0.0.1:8000/dashboard', timeout=5); assert response.status == 200; print('Dashboard returned HTTP 200')"
 
+      - name: Verify request tracing and access-log privacy
+        run: python3 -m scripts.verify_request_tracing
+
       - name: Show container logs
         if: always()
         run: docker compose logs --tail 100 api worker
