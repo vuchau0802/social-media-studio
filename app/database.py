@@ -191,3 +191,16 @@ def init_db():
                     last_seen REAL NOT NULL
                 )
             """)
+
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS connected_accounts (
+                    id INTEGER PRIMARY KEY,
+                    platform TEXT NOT NULL CHECK (platform = 'mastodon'),
+                    server_url TEXT NOT NULL,
+                    provider_account_id TEXT NOT NULL,
+                    username TEXT NOT NULL,
+                    encrypted_token TEXT NOT NULL,
+                    connected_at TEXT NOT NULL,
+                    UNIQUE (platform, server_url, provider_account_id)
+                )
+            """)

@@ -13,6 +13,7 @@ x-studio: &studio
     PUBLISHER_MOCK_X: ${PUBLISHER_MOCK_X:-mock_x}
     PUBLISHER_MOCK_LINKEDIN: ${PUBLISHER_MOCK_LINKEDIN:-mock_linkedin}
     PUBLISHER_MASTODON: ${PUBLISHER_MASTODON:-mastodon}
+    STUDIO_TOKEN_ENCRYPTION_KEY: ${STUDIO_TOKEN_ENCRYPTION_KEY:-}
   volumes:
     - studio-data:/data
 

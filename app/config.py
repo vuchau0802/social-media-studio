@@ -1,11 +1,13 @@
 import os
+import base64
+import binascii
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 from app.publishers.errors import ConfigurationError
-
+from app.security.token_cipher import TokenCipher
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
@@ -75,3 +77,34 @@ def resolve_publisher(platform: str) -> str:
         )
 
     return adapter
+
+def load_token_cipher() -> TokenCipher:
+    values = {
+        **dotenv_values(ENV_PATH),
+        **os.environ,
+    }
+    encoded = (values.get("STUDIO_TOKEN_ENCRYPTION_KEY") or "").strip()
+
+    if not encoded:
+        raise ConfigurationError(
+            "STUDIO_TOKEN_ENCRYPTION_KEY is required for encrypted account storage."
+        )
+
+    try:
+        key = base64.b64decode(
+            encoded.encode("ascii"),
+            altchars=b"-_",
+            validate=True,
+        )
+
+        if (
+            len(key) != 32
+            or base64.urlsafe_b64encode(key).decode("ascii") != encoded
+        ):
+            raise ValueError("Invalid key format.")
+    except (binascii.Error, ValueError, UnicodeError):
+        raise ConfigurationError(
+            "STUDIO_TOKEN_ENCRYPTION_KEY must be URL-safe Base64 for a 32-byte key."
+        ) from None
+
+    return TokenCipher(key)
