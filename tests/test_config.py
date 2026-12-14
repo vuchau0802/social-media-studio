@@ -6,7 +6,7 @@ from unittest.mock import patch
 from app.config import load_mastodon_settings
 from app.publishers.mastodon import MastodonPublisher
 from app.publishers.registry import get_publisher
-from app.config import load_mastodon_settings, resolve_publisher, load_token_cipher
+from app.config import load_mastodon_settings, resolve_publisher, load_token_cipher, load_mastodon_oauth_settings
 from app.publishers.errors import ConfigurationError
 from app.security.token_cipher import TokenCipher
 
@@ -144,3 +144,96 @@ class ConfigTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             TokenCipher(file_key).decrypt(encrypted, "account-one")
+
+    def _set_oauth_environment(self):
+            os.environ.update({
+            "MASTODON_BASE_URL": "https://example.social",
+            "MASTODON_CLIENT_ID": "test-client",
+            "MASTODON_CLIENT_SECRET": "dummy-client-secret",
+            "MASTODON_REDIRECT_URI":
+                "http://127.0.0.1:8002/oauth/mastodon/callback",
+        })
+
+    def test_oauth_loads_without_static_access_token(self):
+        self._set_oauth_environment()
+
+        settings = load_mastodon_oauth_settings()
+
+        self.assertEqual(settings.base_url, "https://example.social")
+        self.assertEqual(settings.client_id, "test-client")
+        self.assertNotIn("dummy-client-secret", repr(settings))
+
+    def test_oauth_requires_all_settings(self):
+        self._set_oauth_environment()
+
+        for name in (
+            "MASTODON_BASE_URL",
+            "MASTODON_CLIENT_ID",
+            "MASTODON_CLIENT_SECRET",
+            "MASTODON_REDIRECT_URI",
+        ):
+            with self.subTest(name=name):
+                original = os.environ.pop(name)
+                try:
+                    with self.assertRaises(ConfigurationError):
+                        load_mastodon_oauth_settings()
+                finally:
+                    os.environ[name] = original
+
+    def test_oauth_environment_overrides_file(self):
+        self.file_values.return_value = {
+            "MASTODON_BASE_URL": "https://file.social",
+            "MASTODON_CLIENT_ID": "file-client",
+            "MASTODON_CLIENT_SECRET": "file-secret",
+            "MASTODON_REDIRECT_URI":
+                "https://file.example/oauth/mastodon/callback",
+        }
+        self._set_oauth_environment()
+
+        settings = load_mastodon_oauth_settings()
+
+        self.assertEqual(settings.base_url, "https://example.social")
+        self.assertEqual(settings.client_secret, "dummy-client-secret")
+
+    def test_oauth_rejects_invalid_server_origins(self):
+        self._set_oauth_environment()
+
+        for value in (
+            "http://example.social",
+            "https://example.social/path",
+            "https://user:password@example.social",
+            "https://example.social?query=1",
+            "https://example.social:invalid",
+        ):
+            with self.subTest(value=value):
+                os.environ["MASTODON_BASE_URL"] = value
+                with self.assertRaises(ConfigurationError):
+                    load_mastodon_oauth_settings()
+
+    def test_oauth_rejects_unsafe_callbacks(self):
+        self._set_oauth_environment()
+
+        for value in (
+            "http://external.example/oauth/mastodon/callback",
+            "https://example.com/wrong-path",
+            "http://127.0.0.1:8002/oauth/mastodon/callback?extra=1",
+            "http://127.0.0.1:8002/oauth/mastodon/callback#fragment",
+            "http://user:password@127.0.0.1:8002/oauth/mastodon/callback",
+        ):
+            with self.subTest(value=value):
+                os.environ["MASTODON_REDIRECT_URI"] = value
+                with self.assertRaises(ConfigurationError):
+                    load_mastodon_oauth_settings()
+
+    def test_oauth_accepts_https_callback(self):
+        self._set_oauth_environment()
+        os.environ["MASTODON_REDIRECT_URI"] = (
+            "https://studio.example/oauth/mastodon/callback"
+        )
+
+        settings = load_mastodon_oauth_settings()
+
+        self.assertEqual(
+            settings.redirect_uri,
+            "https://studio.example/oauth/mastodon/callback",
+        )

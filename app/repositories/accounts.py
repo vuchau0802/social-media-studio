@@ -103,3 +103,17 @@ def load_account_token(account_id: int, *, cipher: TokenCipher) -> str:
         encrypted,
         _token_context(server_url, provider_account_id),
     )
+
+def find_account(account_id: int) -> dict | None:
+    with connect_db() as connection:
+        connection.row_factory = sqlite3.Row
+        row = connection.execute(
+            f"""
+            SELECT {_PUBLIC_COLUMNS}
+            FROM connected_accounts
+            WHERE id = ?
+            """,
+            (account_id,),
+        ).fetchone()
+
+    return dict(row) if row is not None else None

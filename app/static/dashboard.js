@@ -1,9 +1,10 @@
 const pageSize = 5;
-const offsets = { articles: 0, jobs: 0, history: 0 };
+const offsets = { articles: 0, jobs: 0, history: 0, accounts: 0 };
 const endpoints = {
     articles: "/posts",
     jobs: "/publish-jobs",
     history: "/publish-history",
+    accounts: "/accounts",
 };
 let loading = false;
 
@@ -56,6 +57,18 @@ function render(kind, rows) {
 
         if (kind === "history") {
             renderHistoryCard(card, row);
+        }
+
+        if (kind === "accounts") {
+            card.append(
+                element("h3", `@${row.username}`),
+                element("p", row.server_url, "meta"),
+                element(
+                    "p",
+                    `Account #${row.id} · Connected ${new Date(row.connected_at).toLocaleString()}`,
+                    "meta",
+                ),
+            );
         }
 
         container.append(card);
@@ -885,4 +898,18 @@ async function loadSystemStatus() {
             clearTimeout(timeout);
         }
     }));
+}
+
+const oauthResultUrl = new URL(window.location.href);
+
+if (oauthResultUrl.searchParams.get("mastodon") === "connected") {
+    document.getElementById("connection-message").textContent =
+        "Mastodon account connected.";
+
+    oauthResultUrl.searchParams.delete("mastodon");
+    window.history.replaceState(
+        window.history.state,
+        "",
+        oauthResultUrl.pathname + oauthResultUrl.search + oauthResultUrl.hash,
+    );
 }

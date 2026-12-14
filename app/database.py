@@ -204,3 +204,20 @@ def init_db():
                     UNIQUE (platform, server_url, provider_account_id)
                 )
             """)
+
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS oauth_flows (
+                    state_hash TEXT PRIMARY KEY,
+                    browser_hash TEXT NOT NULL,
+                    encrypted_verifier TEXT NOT NULL,
+                    server_url TEXT NOT NULL,
+                    client_id TEXT NOT NULL,
+                    redirect_uri TEXT NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+            """)
+
+            connection.execute("""
+                CREATE INDEX IF NOT EXISTS idx_oauth_flows_expiry
+                ON oauth_flows (expires_at)
+            """)

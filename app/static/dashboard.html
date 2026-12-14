@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Social Media Studio</title>
     <link rel="stylesheet" href="/static/dashboard.css?v=publishing-overview-1">
-    <script src="/static/dashboard.js?v=request-tracing-3" defer></script>
+    <script src="/static/dashboard.js?v=mastodon-connect-1" defer></script>
 </head>
 
 <body>
@@ -56,6 +56,21 @@
                 </div>
             </dl>
             <p id="summary-message" role="status" aria-live="polite"></p>
+        </section>
+
+        <section aria-labelledby="accounts-heading">
+            <h2 id="accounts-heading">Mastodon accounts</h2>
+            <p>Connect an account to save its publishing authorization.</p>
+            <form action="/oauth/mastodon/start" method="post">
+                <button type="submit">Connect Mastodon</button>
+            </form>
+            <p id="connection-message" role="status" aria-live="polite"></p>
+            <div id="accounts"></div>
+            <nav aria-label="Account pages">
+                <button id="accounts-prev" type="button">Previous</button>
+                <span id="accounts-page"></span>
+                <button id="accounts-next" type="button">Next</button>
+            </nav>
         </section>
 
         <section aria-labelledby="create-heading">

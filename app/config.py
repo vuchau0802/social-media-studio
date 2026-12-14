@@ -108,3 +108,93 @@ def load_token_cipher() -> TokenCipher:
         ) from None
 
     return TokenCipher(key)
+
+@dataclass(frozen=True)
+class MastodonOAuthSettings:
+    base_url: str
+    client_id: str
+    client_secret: str = field(repr=False)
+    redirect_uri: str
+
+
+def load_mastodon_oauth_settings() -> MastodonOAuthSettings:
+    values = {
+        **dotenv_values(ENV_PATH),
+        **os.environ,
+    }
+
+    names = (
+        "MASTODON_BASE_URL",
+        "MASTODON_CLIENT_ID",
+        "MASTODON_CLIENT_SECRET",
+        "MASTODON_REDIRECT_URI",
+    )
+    settings = {
+        name: (values.get(name) or "").strip()
+        for name in names
+    }
+
+    if not all(settings.values()):
+        raise ConfigurationError(
+            "Mastodon OAuth requires the server URL, client ID, "
+            "client secret, and redirect URI."
+        )
+
+    base_url = settings["MASTODON_BASE_URL"].rstrip("/")
+    redirect_uri = settings["MASTODON_REDIRECT_URI"]
+
+    try:
+        server = urlsplit(base_url)
+        callback = urlsplit(redirect_uri)
+
+        valid_server = (
+            server.scheme == "https"
+            and bool(server.hostname)
+            and server.port != 0
+            and server.username is None
+            and server.password is None
+            and not server.path
+            and not server.query
+            and not server.fragment
+            and not any(character.isspace() for character in base_url)
+            and "\\" not in base_url
+        )
+
+        valid_callback = (
+            bool(callback.hostname)
+            and callback.port != 0
+            and (
+                callback.scheme == "https"
+                or (
+                    callback.scheme == "http"
+                    and callback.hostname in {"127.0.0.1", "localhost", "::1"}
+                )
+            )
+            and callback.username is None
+            and callback.password is None
+            and callback.path == "/oauth/mastodon/callback"
+            and not callback.query
+            and not callback.fragment
+            and not any(character.isspace() for character in redirect_uri)
+            and "\\" not in redirect_uri
+        )
+    except ValueError:
+        raise ConfigurationError("Invalid Mastodon OAuth URL configuration.") from None
+
+    if not valid_server:
+        raise ConfigurationError(
+            "OAuth Mastodon server must be an HTTPS origin."
+        )
+
+    if not valid_callback:
+        raise ConfigurationError(
+            "OAuth callback must use HTTPS or local HTTP "
+            "and the /oauth/mastodon/callback path."
+        )
+
+    return MastodonOAuthSettings(
+        base_url=base_url,
+        client_id=settings["MASTODON_CLIENT_ID"],
+        client_secret=settings["MASTODON_CLIENT_SECRET"],
+        redirect_uri=redirect_uri,
+    )

@@ -12,6 +12,8 @@ from app.services.posts import PostNotFoundError
 from fastapi.staticfiles import StaticFiles
 from app.routes.health import router as health_router
 from app.request_logging import RequestLoggingMiddleware
+from app.routes.oauth import router as oauth_router
+from app.routes.accounts import router as accounts_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -25,7 +27,8 @@ app.include_router(posts_router)
 app.include_router(variants_router)
 app.include_router(publishing_router)
 app.include_router(health_router)
-
+app.include_router(oauth_router)
+app.include_router(accounts_router)
 
 @app.exception_handler(PostNotFoundError)
 async def handle_missing_post(request: Request, error: PostNotFoundError):
