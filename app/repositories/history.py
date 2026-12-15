@@ -28,6 +28,7 @@ def list_publish_history(
                    attempts.finished_at, attempts.outcome, attempts.provider_post_id,
                    attempts.url, attempts.error, attempts.failure_kind,
                    jobs.variant_id, jobs.platform, jobs.scheduled_at,
+                   jobs.account_id,
                    jobs.status AS job_status,
                    COALESCE(publishers.adapter, jobs.platform) AS adapter,
                    reconciliations.resolution, reconciliations.resolved_at

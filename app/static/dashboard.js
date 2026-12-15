@@ -7,6 +7,8 @@ const endpoints = {
     accounts: "/accounts",
 };
 let loading = false;
+let schedulingAccounts = [];
+let schedulingAccountsError = "";
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -69,6 +71,18 @@ function render(kind, rows) {
                     "meta",
                 ),
             );
+        }
+
+        if (kind === "jobs" || kind === "history") {
+            card.append(element(
+                "p",
+                `Publishing account: ${
+                    row.account_id == null
+                        ? "Configured default"
+                        : `Account #${row.account_id}`
+                }`,
+                "meta",
+            ));
         }
 
         container.append(card);
@@ -387,6 +401,31 @@ async function requestJson(url, options = {}) {
     }
 }
 
+async function loadSchedulingAccounts() {
+    schedulingAccounts = [];
+    schedulingAccountsError = "";
+
+    try {
+        const accounts = [];
+        let offset = 0;
+
+        while (true) {
+            const page = await requestJson(
+                `/accounts?limit=100&offset=${offset}`,
+                { cache: "no-store" },
+            );
+
+            accounts.push(...page);
+            if (page.length < 100) break;
+            offset += 100;
+        }
+
+        schedulingAccounts = accounts;
+    } catch (error) {
+        schedulingAccountsError = error.message;
+    }
+}
+
 function renderDrafts(drafts) {
     draftsContainer.replaceChildren();
 
@@ -474,6 +513,45 @@ function renderDrafts(drafts) {
             card.append(label, editor, count, actions);
 
             if (draft.status === "approved") {
+                let accountSelect = null;
+
+                if (draft.platform === "mastodon") {
+                    const accountLabel = element("label", "Publishing account");
+                    accountLabel.htmlFor = `publishing-account-${draft.id}`;
+
+                    accountSelect = document.createElement("select");
+                    accountSelect.id = `publishing-account-${draft.id}`;
+
+                    const placeholder = new Option("Choose publishing account", "__choose__");
+                    placeholder.disabled = true;
+                    placeholder.selected = true;
+
+                    accountSelect.append(
+                        placeholder,
+                        new Option("Configured default (static token or mock)", ""),
+                    );
+
+                    for (const account of schedulingAccounts) {
+                        if (account.platform === "mastodon") {
+                            accountSelect.append(new Option(
+                                `@${account.username} · ${account.server_url} · #${account.id}`,
+                                String(account.id),
+                            ));
+                        }
+                    }
+
+                    card.append(accountLabel, accountSelect);
+
+                    if (schedulingAccountsError) {
+                        accountSelect.disabled = true;
+                        card.append(element(
+                            "p",
+                            `Could not load accounts. Reopen the article to retry. ${schedulingAccountsError}`,
+                            "meta",
+                        ));
+                    }
+                }
+
                 const scheduleLabel = element("label", "Publish date and time");
                 scheduleLabel.htmlFor = `schedule-${draft.id}`;
 
@@ -488,7 +566,7 @@ function renderDrafts(drafts) {
                 const scheduleNote = element(
                     "p",
                     draft.platform === "mastodon" ?
-                    "Uses local time. With the Mastodon adapter, this publishes to your connected account." :
+                    "Uses local time. Connected accounts require the Mastodon adapter." :
                     "Uses local time. The saved publisher adapter handles publication.",
                     "meta",
                 );
@@ -501,7 +579,7 @@ function renderDrafts(drafts) {
                         return;
                     }
 
-                    scheduleDraft(draft, scheduleTime, card);
+                    scheduleDraft(draft, scheduleTime, card, accountSelect);
                 });
 
                 card.append(
@@ -530,7 +608,7 @@ async function updateDraft(drafts, url, options, successMessage) {
     draftMessage.textContent = "Saving…";
 
     const controls = Array.from(
-        draftsContainer.querySelectorAll("button, textarea"),
+        draftsContainer.querySelectorAll("button, textarea, input, select"),
     );
     const previousStates = controls.map((control) => control.disabled);
     controls.forEach((control) => {
@@ -594,6 +672,7 @@ async function openArticle(postId) {
         const [post, drafts] = await Promise.all([
             requestJson(`/posts/${postId}`),
             requestJson(`/posts/${postId}/variants`),
+            loadSchedulingAccounts(),
         ]);
 
         document.getElementById("detail-source").textContent =
@@ -639,7 +718,7 @@ generateButton.addEventListener("click", async() => {
     }
 });
 
-async function scheduleDraft(draft, timeInput, card) {
+async function scheduleDraft(draft, timeInput, card, accountSelect = null) {
     if (detailBusy) return;
 
     draftMessage.className = "";
@@ -658,11 +737,39 @@ async function scheduleDraft(draft, timeInput, card) {
         return;
     }
 
+    const scheduleBody = {
+        scheduled_at: date.toISOString(),
+    };
+
+    if (draft.platform === "mastodon") {
+        if (
+            !accountSelect ||
+            accountSelect.disabled ||
+            accountSelect.value === "__choose__"
+        ) {
+            draftMessage.textContent = "Choose a publishing account first.";
+            draftMessage.className = "error";
+            return;
+        }
+
+        if (accountSelect.value !== "") {
+            const accountId = Number(accountSelect.value);
+
+            if (!Number.isSafeInteger(accountId) || accountId <= 0) {
+                draftMessage.textContent = "Invalid publishing account.";
+                draftMessage.className = "error";
+                return;
+            }
+
+            scheduleBody.account_id = accountId;
+        }
+    }
+
     detailBusy = true;
     draftMessage.textContent = "Scheduling…";
 
     const controls = Array.from(
-        draftsContainer.querySelectorAll("button, textarea, input"),
+        draftsContainer.querySelectorAll("button, textarea, input, select"),
     );
     const previousStates = controls.map((control) => control.disabled);
     controls.forEach((control) => {
@@ -675,9 +782,7 @@ async function scheduleDraft(draft, timeInput, card) {
         const job = await requestJson(`/variants/${draft.id}/schedule`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                scheduled_at: date.toISOString(),
-            }),
+            body: JSON.stringify(scheduleBody),
         });
 
         scheduled = true;
@@ -685,7 +790,7 @@ async function scheduleDraft(draft, timeInput, card) {
         card.append(
             element(
                 "p",
-                `Job #${job.id} scheduled for ${date.toLocaleString()} · adapter: ${job.adapter}`,
+                `Job #${job.id} scheduled for ${date.toLocaleString()} · adapter: ${job.adapter} · account: ${job.account_id ?? "configured default"}`,
                 "meta",
             ),
         );
@@ -704,7 +809,7 @@ async function scheduleDraft(draft, timeInput, card) {
         });
 
         if (scheduled) {
-            card.querySelectorAll("button, textarea, input").forEach((control) => {
+            card.querySelectorAll("button, textarea, input, select").forEach((control) => {
                 control.disabled = true;
             });
         }

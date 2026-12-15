@@ -5,7 +5,17 @@ from uuid import uuid4
 from app.database import begin_immediate, connect_db
 from app.config import resolve_publisher
 
-def insert_job(variant_id: int, scheduled_at: str) -> dict:
+def insert_job(
+    variant_id: int,
+    scheduled_at: str,
+    *,
+    account_id: int | None = None,
+) -> dict:
+    if account_id is not None and (
+        type(account_id) is not int or account_id <= 0
+    ):
+        raise ValueError("Invalid connected account ID.")
+
     with connect_db() as connection:
         connection.row_factory = sqlite3.Row
 
@@ -63,8 +73,36 @@ def insert_job(variant_id: int, scheduled_at: str) -> dict:
 
             if inserted.rowcount == 1:
                 adapter = resolve_publisher(variant["platform"])
+
+                if account_id is not None:
+                    if variant["platform"] != "mastodon" or adapter != "mastodon":
+                        raise ValueError(
+                            "Connected accounts require a Mastodon variant "
+                            "and the Mastodon adapter."
+                        )
+
+                    account = connection.execute(
+                        "SELECT platform FROM connected_accounts WHERE id = ?",
+                        (account_id,),
+                    ).fetchone()
+
+                    if account is None:
+                        raise LookupError("Connected account not found.")
+
+                    if account["platform"] != "mastodon":
+                        raise ValueError("Invalid connected account platform.")
+
+                    connection.execute(
+                        "UPDATE publish_jobs SET account_id = ? WHERE id = ?",
+                        (account_id, job["id"]),
+                    )
             else:
                 adapter = job["platform"]
+
+                if job["account_id"] != account_id:
+                    raise RuntimeError(
+                        "This scheduled slot already uses a different account."
+                    )
 
             connection.execute(
                 """
@@ -80,7 +118,11 @@ def insert_job(variant_id: int, scheduled_at: str) -> dict:
                 (job["id"],),
             ).fetchone()[0]
 
-            return {**dict(job), "adapter": saved_adapter}
+            return {
+                **dict(job),
+                "adapter": saved_adapter,
+                "account_id": account_id,
+            }
 
 
 def reconcile_job(
@@ -202,6 +244,7 @@ def list_jobs(
         rows = connection.execute(
             f"""
             SELECT jobs.id, jobs.variant_id, variants.post_id,
+                   jobs.account_id,
                    jobs.platform, jobs.text, jobs.scheduled_at,
                    jobs.status,
                    COALESCE(publishers.adapter, jobs.platform) AS adapter,

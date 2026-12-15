@@ -32,7 +32,8 @@ from app.repositories.heartbeats import (
     record_heartbeat,
     remove_heartbeat,
 )
-
+from app.repositories.accounts import save_account
+from app.security.token_cipher import TokenCipher
 
 class DatabaseFixture:
     def setUp(self):
@@ -670,6 +671,120 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
         serialized = json.dumps(record)
         self.assertNotIn("private-query-value", serialized)
         self.assertNotIn("private-header-value", serialized)
+
+    def _http_connected_account(self, provider_id="123"):
+            return save_account(
+            "https://account.example",
+            provider_id,
+            "demo-user",
+            "dummy-http-token",
+            cipher=TokenCipher(bytes(range(32))),
+        )
+
+    async def test_schedule_api_saves_selected_account(self):
+        account = self._http_connected_account()
+        self.execute("UPDATE variants SET platform = 'mastodon' WHERE id = 1")
+        future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+
+        with patch.dict(os.environ, {"PUBLISHER_MASTODON": "mastodon"}):
+            response = await self.client.post(
+                "/variants/1/schedule",
+                json={
+                    "scheduled_at": future,
+                    "account_id": account["id"],
+                },
+            )
+
+        self.assertEqual(response.status_code, 201)
+        job = response.json()
+        self.assertEqual(job["account_id"], account["id"])
+        self.assertEqual(job["adapter"], "mastodon")
+        self.assertNotIn("dummy-http-token", response.text)
+        self.assertEqual(
+            self.row(
+                "SELECT account_id FROM publish_jobs WHERE id = ?",
+                (job["id"],),
+            )[0],
+            account["id"],
+        )
+
+    async def test_schedule_api_rejects_invalid_account_id_types(self):
+        future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+
+        for account_id in (0, -1, True, "1", 1.5):
+            with self.subTest(account_id=account_id):
+                response = await self.client.post(
+                    "/variants/1/schedule",
+                    json={
+                        "scheduled_at": future,
+                        "account_id": account_id,
+                    },
+                )
+                self.assertEqual(response.status_code, 422)
+
+    async def test_schedule_api_cannot_change_account_for_existing_slot(self):
+        account = self._http_connected_account()
+        other = self._http_connected_account("456")
+        self.execute("UPDATE variants SET platform = 'mastodon' WHERE id = 1")
+        future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+
+        with patch.dict(os.environ, {"PUBLISHER_MASTODON": "mastodon"}):
+            first = await self.client.post(
+                "/variants/1/schedule",
+                json={
+                    "scheduled_at": future,
+                    "account_id": account["id"],
+                },
+            )
+            self.assertEqual(first.status_code, 201)
+
+            for account_id in (None, other["id"]):
+                response = await self.client.post(
+                    "/variants/1/schedule",
+                    json={
+                        "scheduled_at": future,
+                        "account_id": account_id,
+                    },
+                )
+                self.assertEqual(response.status_code, 409)
+
+        self.assertEqual(
+            self.row("SELECT COUNT(*) FROM publish_jobs")[0],
+            2,
+        )
+
+    async def test_schedule_api_rejects_missing_account_and_mock_bindings(self):
+        account = self._http_connected_account()
+        future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+
+        for platform, adapter, account_id, expected in (
+            ("mock_x", "mock_x", account["id"], 422),
+            ("mastodon", "mock_x", account["id"], 422),
+            ("mastodon", "mastodon", 999, 404),
+        ):
+            with self.subTest(platform=platform, adapter=adapter):
+                self.execute(
+                    "UPDATE variants SET platform = ? WHERE id = 1",
+                    (platform,),
+                )
+                with patch.dict(os.environ, {
+                    "PUBLISHER_MOCK_X": "mock_x",
+                    "PUBLISHER_MASTODON": adapter,
+                }):
+                    response = await self.client.post(
+                        "/variants/1/schedule",
+                        json={
+                            "scheduled_at": future,
+                            "account_id": account_id,
+                        },
+                    )
+
+                self.assertEqual(response.status_code, expected)
+
+        self.assertEqual(
+            self.row("SELECT COUNT(*) FROM publish_jobs")[0],
+            1,
+        )
 
 class WorkerHeartbeatTests(DatabaseFixture, unittest.TestCase):
     def test_no_heartbeat_means_no_active_worker(self):

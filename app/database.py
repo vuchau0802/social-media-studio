@@ -221,3 +221,14 @@ def init_db():
                 CREATE INDEX IF NOT EXISTS idx_oauth_flows_expiry
                 ON oauth_flows (expires_at)
             """)
+
+            job_columns = {
+                row[1]
+                for row in connection.execute("PRAGMA table_info(publish_jobs)")
+            }
+            if "account_id" not in job_columns:
+                connection.execute("""
+                    ALTER TABLE publish_jobs
+                    ADD COLUMN account_id INTEGER
+                    REFERENCES connected_accounts(id)
+                """)

@@ -4,6 +4,7 @@ from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, field_validator, 
 
 class ScheduleCreate(BaseModel):
     scheduled_at: AwareDatetime
+    account_id: int | None = Field(default=None, gt=0, strict=True)
     
 class VariantEdit(BaseModel):
     text: str = Field(min_length=1)

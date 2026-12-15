@@ -53,7 +53,7 @@ def update_variant(variant_id: int, body: VariantEdit):
 @router.post("/variants/{variant_id}/schedule", status_code=201)
 def create_schedule(variant_id: int, body: ScheduleCreate):
     try:
-        return schedule_variant(variant_id, body.scheduled_at)
+        return schedule_variant(variant_id, body.scheduled_at, account_id=body.account_id)
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except ValueError as error:

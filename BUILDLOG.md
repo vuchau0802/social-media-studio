@@ -19,7 +19,8 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 4 | Added API readiness and worker heartbeats with dashboard indicators. Stopping the worker showed no recent heartbeat while API/database stayed healthy; restarting restored Active. Windows, Ubuntu, and Docker CI checks passed; the local suite reached 84 tests. |
 | December 7 | Added database-wide publishing totals and dashboard overview. The Docker API and browser showed one published job and zero needing attention; 86 tests passed. |
 | December 12 | Added request IDs, structured logs, dashboard error references, request timeouts, and disabled duplicate access logs. A browser error ID matched its HTTP 422 log. The runtime tracing script verified matching IDs and exclusion of a unique dummy credential; CI checks passed. The local suite reached 89 tests. |
-| December 13 | Added AES-256-GCM encryption, key configuration, encrypted account records, and a key-generation script. All 112 tests passed. Generated the local key into ignored `.env` and verified configuration without printing the secret. OAuth and connected-account publishing remain subsequent integration steps. |
+| December 13 | Added AES-256-GCM encryption, key configuration, encrypted account records, and safe key generation; 112 tests passed. Added OAuth configuration, S256 PKCE, expiring browser-bound single-use state, token exchange, callback handling, and dashboard connection controls. Live authorization connected @chautrongvu on techhub.social. Publisher-factory tests brought the local suite to 156. |
+| December 15 | Added account binding to jobs, API scheduling, worker lookup, and dashboard selection; 167 tests passed. Verified that job 3 used Mastodon and Account #1, published successfully, and appeared on Mastodon through Social Media Studio OAuth with Followers visibility. |
 
 ## Important corrections
 
@@ -33,13 +34,14 @@ Codex helped design the architecture, supplied code and commands that I applied 
 ## Design and security decisions
 
 - Routes, services, repositories, and publisher adapters keep HTTP, workflow, storage, and provider concerns separate.
-- Jobs retain approved text, adapter selection, and stable idempotency keys. Ambiguous provider outcomes require reconciliation before another send.
+- Jobs retain approved text, adapter and account selection, and stable idempotency keys. Missing account credentials block publication without static-token fallback. Ambiguous outcomes require reconciliation before another send.
 - Configuration failures remain recoverable; definite provider rejections respect persisted delays and attempt limits.
 - Public responses omit lease tokens and account credentials. Structured logs exclude request bodies, query strings, and authorization headers.
 - Account tokens use fresh nonces and authenticated account context. Tests reject tampering, wrong keys, and ciphertext moved between accounts. Key generation preserves existing values and does not print secrets.
+- OAuth state expires after ten minutes, requires the initiating browser binding, and is consumed atomically. Tests cover replay and concurrent callbacks; PKCE matches the RFC test vector.
 
 ## Verification summary
 
-Latest local run: **112 tests passed**, using temporary databases, dummy tokens, and simulated Mastodon responses. Manual checks covered dashboard workflows, worker stop/restart monitoring, reconciliation, Docker publishing and persistence, and response-to-log tracing. GitHub Actions checks Windows, Ubuntu, and Docker; the latest encryption milestone still needs its own pushed CI run.
+Latest local run: **167 tests passed**, using temporary databases, dummy tokens, and simulated Mastodon responses. Manual checks covered OAuth connection, selected-account publishing, dashboard workflows, worker stop/restart monitoring, reconciliation, Docker persistence, and response-to-log tracing. GitHub Actions checks Windows, Ubuntu, and Docker.
 
-Real publishing was verified as job 4, scheduled for `2026-11-30T04:50:19.314943+00:00` (November 29, 10:50:19 PM Central). [Verified Mastodon post](https://techhub.social/@chautrongvu/117703587922969346).
+Latest live verification: Docker job 3 published through encrypted Account #1 on December 15, 2026, at 12:30 PM Central. The dashboard recorded success, and the provider page identified Social Media Studio OAuth with Followers visibility. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).

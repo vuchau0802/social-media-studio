@@ -48,7 +48,7 @@ SQLite tables initialize and upgrade automatically. The default local database i
 1. Save pasted Markdown or a public URL, then **Open article**.
 2. **Generate drafts**, edit captions, and **Save changes**.
 3. **Approve** or **Reject** each draft. Saving edits requires fresh approval.
-4. Choose a future local date/time and **Schedule** an approved variant.
+4. For Mastodon, select a connected account or the configured default. Choose a future local date/time and **Schedule** the approved variant.
 5. Keep the worker running. **Refresh** to inspect jobs, history, and publication links.
 
 The dashboard also provides pagination, status filters, system health, database-wide publishing totals, and reconciliation forms. Needs attention includes failed, ambiguous, and configuration-blocked jobs. Mock publication links display JSON; real Mastodon links open the provider post.
@@ -91,11 +91,19 @@ Replace the token placeholder in the ignored `.env`, then verify:
 
 Mastodon posts use followers-only (`private`) visibility. Scheduling with the real adapter publishes to the configured account when due. Set `PUBLISHER_MASTODON=mock_x` to route newly scheduled Mastodon-style variants to a mock adapter. Jobs retain their saved adapter across retries and configuration changes. Process environment variables override `.env`; Compose forwards these settings into both containers.
 
-### Encrypted account storage
+### Connect Mastodon with OAuth
 
-The account repository uses AES-256-GCM with fresh nonces and authenticated platform/server/account context. Metadata excludes tokens, and reconnecting preserves the local account ID. OAuth routes and publishing through connected-account records are subsequent integration work; current real publishing uses the configured static token.
+Register a Mastodon application with `read:accounts` and `write:statuses`, then add its settings to `.env`. Mastodon labels the Client ID as **Client key**:
 
-Generate and verify the encryption key without printing it:
+```dotenv
+MASTODON_CLIENT_ID=your_client_key
+MASTODON_CLIENT_SECRET=your_client_secret
+MASTODON_REDIRECT_URI=http://127.0.0.1:8002/oauth/mastodon/callback
+```
+
+Register that exact callback URI with Mastodon. Its origin must match the dashboard used to start authorization; use port 8000 instead for the local Python dashboard.
+
+With local dependencies installed, generate and verify the encryption key without printing it:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.generate_token_key
@@ -103,6 +111,10 @@ Generate and verify the encryption key without printing it:
 ```
 
 The script stores `STUDIO_TOKEN_ENCRYPTION_KEY` in `.env`, preserves existing keys, and leaves other settings intact. Keep the key securely with the database backup: losing or changing it makes stored tokens unreadable. `.env.example` contains only an empty placeholder.
+
+Rebuild Docker, open the dashboard, and click **Connect Mastodon**. After authorization, the account appears in the list. Approve a Mastodon draft and select that account when scheduling. Connected accounts require the `mastodon` adapter; **Configured default** uses the existing static token or mock adapter.
+
+OAuth uses S256 PKCE, ten-minute single-use state, and an HttpOnly browser-binding cookie. Tokens are encrypted with AES-256-GCM and authenticated account context; public metadata excludes credentials. Reconnecting preserves the account ID and updates its token. Each job retains its selected account ID; unavailable credentials block the job without falling back to another account.
 
 ## Workflow rules and recovery
 
@@ -114,7 +126,7 @@ The script stores `STUDIO_TOKEN_ENCRYPTION_KEY` in `.env`, preserves existing ke
 
 These are application profiles. Validation applies to generation, edits, and approval; an invalid generated draft blocks the whole batch. Only approved variants can be scheduled. Scheduled text is locked, and API timestamps require a timezone and are stored in UTC.
 
-Jobs snapshot text, platform, adapter, and a stable idempotency key. Workers use transactional 60-second leases and record dispatch before contacting a provider. SQLite uses WAL, a busy timeout, and bounded lock retries. Provider attempts are capped at five; definite rejections respect persisted retry delays. Configuration failures enter `blocked_configuration` and are rechecked without consuming the provider-attempt budget.
+Jobs snapshot text, platform, adapter, selected account, and a stable idempotency key. Workers use transactional 60-second leases and record dispatch before contacting a provider. SQLite uses WAL, a busy timeout, and bounded lock retries. Provider attempts are capped at five; definite rejections respect persisted retry delays. Configuration failures enter `blocked_configuration` and are rechecked without consuming the provider-attempt budget.
 
 Ambiguous Mastodon outcomes enter `needs_reconciliation` before another send. Inspect the provider, then record **Confirmed published** with its post ID and full URL, or **Confirmed not published**. Published reconciliation requires a dispatched attempt; configuration-blocked jobs accept only not-published. A not-published resolution marks the old job `reconciled`, allowing an approved variant to be scheduled again. Decisions and timestamps are recorded.
 
@@ -149,7 +161,10 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 | PATCH | `/variants/{variant_id}` | Edit caption |
 | POST | `/variants/{variant_id}/approve` | Approve draft |
 | POST | `/variants/{variant_id}/reject` | Reject draft |
-| POST | `/variants/{variant_id}/schedule` | Schedule approved text |
+| POST | `/variants/{variant_id}/schedule` | Schedule approved text with optional `account_id` |
+| GET | `/accounts` | List public connected-account metadata |
+| POST | `/oauth/mastodon/start` | Start same-origin OAuth authorization |
+| GET | `/oauth/mastodon/callback` | Verify authorization and save encrypted credentials |
 | GET | `/publish-jobs` | Filter and paginate jobs |
 | GET | `/publish-history` | Filter and paginate attempts |
 | GET | `/mock-publications/{publication_id}` | Inspect mock publication |
@@ -161,8 +176,8 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **112 tests passed**. Tests cover ingestion, review, scheduling, retries, crash recovery, reconciliation, configuration, encryption, account storage, monitoring, and supervision. They use temporary databases and simulated provider responses.
+Latest local result: **167 tests passed**. Tests cover ingestion, review, scheduling, retries, crash recovery, reconciliation, configuration, encryption, OAuth/PKCE, account-bound publishing, monitoring, and supervision. They use temporary databases and simulated provider responses.
 
-GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified real Mastodon publishing, dashboard workflows, reconciliation, and Docker persistence. [Verified Mastodon post](https://techhub.social/@chautrongvu/117703587922969346).
+GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 
 Routes handle HTTP, services enforce workflow rules, repositories access SQLite, and publisher adapters implement `publish(text, idempotency_key)`. Templates generate captions without model API costs. See [DESIGN.md](DESIGN.md) for design and [BUILDLOG.md](BUILDLOG.md) for implementation and verification history.

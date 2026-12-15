@@ -25,7 +25,15 @@ def run_once(stop_event: Event | None = None) -> bool:
         return False
 
     try:
-        publisher = get_publisher(job["adapter"])
+        account_id = job.get("account_id")
+
+        if account_id is None:
+            publisher = get_publisher(job["adapter"])
+        else:
+            publisher = get_publisher(
+                job["adapter"],
+                account_id=account_id,
+            )
     except ValueError as error:
         detail = public_error_details(error)
         finish_attempt(
