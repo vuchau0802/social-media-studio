@@ -9,6 +9,8 @@ const endpoints = {
 let loading = false;
 let schedulingAccounts = [];
 let schedulingAccountsError = "";
+const disconnectingAccounts = new Set();
+const unavailableAccounts = new Set();
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -71,6 +73,17 @@ function render(kind, rows) {
                     "meta",
                 ),
             );
+            const status = row.connection_status;
+            card.append(element("p", `Status: ${status.replaceAll("_", " ")}`, "meta"));
+            if (status === "active" || status === "revocation_pending") {
+                const button = element("button", status === "active" ?
+                    "Disconnect" : "Retry disconnection");
+                button.type = "button";
+                button.dataset.disconnectAccount = String(row.id);
+                button.disabled = disconnectingAccounts.has(row.id);
+                button.addEventListener("click", () => disconnectAccount(row));
+                card.append(button);
+            }
         }
 
         if (kind === "jobs" || kind === "history") {
@@ -94,6 +107,55 @@ function render(kind, rows) {
     // Fetch one extra item to determine whether another page exists.
     document.getElementById(`${kind}-next`).dataset.hasMore =
         String(rows.hasMore);
+}
+
+function excludeSchedulingAccount(accountId) {
+    unavailableAccounts.add(accountId);
+    schedulingAccounts = schedulingAccounts.filter((account) => account.id !== accountId);
+    for (const select of document.querySelectorAll('select[id^="publishing-account-"]')) {
+        const wasSelected = select.value === String(accountId);
+        for (const option of Array.from(select.options)) {
+            if (option.value === String(accountId)) option.remove();
+        }
+        if (wasSelected) select.value = "__choose__";
+    }
+}
+
+async function disconnectAccount(account) {
+    if (disconnectingAccounts.has(account.id)) return;
+    if (!window.confirm(
+        `Disconnect @${account.username}? This revokes its publishing authorization. ` +
+        "Queued jobs using this account will be blocked before dispatch.",
+    )) return;
+
+    disconnectingAccounts.add(account.id);
+    excludeSchedulingAccount(account.id);
+    for (const button of document.querySelectorAll("[data-disconnect-account]")) {
+        if (button.dataset.disconnectAccount === String(account.id)) button.disabled = true;
+    }
+    const message = document.getElementById("connection-message");
+    message.className = "";
+    message.textContent = "Disconnecting account…";
+    try {
+        await requestJson(`/accounts/${account.id}/disconnect`, { method: "POST" });
+        message.textContent = "Account disconnected. Reconnect to publish with it again.";
+    } catch (error) {
+        message.className = "error";
+        message.textContent = `${error.message} Refresh account status before retrying. ` +
+            "This account has been removed from scheduling choices on this page.";
+    } finally {
+        disconnectingAccounts.delete(account.id);
+        try {
+            await load("accounts");
+        } catch (error) {
+            message.className = "error";
+            message.textContent += ` ${error.message}`;
+        }
+        for (const button of document.querySelectorAll("[data-disconnect-account]")) {
+            button.disabled = disconnectingAccounts.has(Number(button.dataset.disconnectAccount));
+        }
+        updateButtons();
+    }
 }
 
 function renderHistoryCard(card, row) {
@@ -532,7 +594,9 @@ function renderDrafts(drafts) {
                     );
 
                     for (const account of schedulingAccounts) {
-                        if (account.platform === "mastodon") {
+                        if (account.platform === "mastodon" &&
+                            account.connection_status === "active" &&
+                            !unavailableAccounts.has(account.id)) {
                             accountSelect.append(new Option(
                                 `@${account.username} · ${account.server_url} · #${account.id}`,
                                 String(account.id),

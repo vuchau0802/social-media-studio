@@ -9,6 +9,7 @@ from app.services.retry_policy import (
     RetryLimitExceeded,
     next_retry_at,
 )
+from app.publishers.errors import ConfigurationError
 
 def claim_due_job(lease_seconds: int = 60) -> dict | None:
     if lease_seconds <= 0:
@@ -334,6 +335,25 @@ def mark_dispatch_started(job: dict) -> bool:
             now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
             if _owned_attempt(connection, job, now) is None:
                 return False
+            account = connection.execute(
+                """
+                SELECT jobs.account_id, accounts.connection_status
+                FROM publish_jobs AS jobs
+                LEFT JOIN connected_accounts AS accounts
+                    ON accounts.id = jobs.account_id
+                WHERE jobs.id = ?
+                """,
+                (job["id"],),
+            ).fetchone()
+
+            if account is None:
+                return False
+
+            if account[0] is not None and account[1] != "active":
+                raise ConfigurationError(
+                    "Connected account is no longer active."
+                )
+
             connection.execute(
                 "UPDATE publish_attempts SET dispatch_started_at = ? WHERE id = ?",
                 (now, job["attempt_id"]),

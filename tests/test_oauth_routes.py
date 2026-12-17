@@ -322,6 +322,41 @@ class OAuthRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private-client-secret", response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
 
+    async def test_callback_cannot_reconnect_during_revocation(self):
+        account = save_account(
+            self.settings.base_url,
+            "123",
+            "demo-user",
+            "old-token",
+            cipher=self.cipher,
+        )
+
+        with database.connect_db() as connection:
+            with connection:
+                connection.execute(
+                    """
+                    UPDATE connected_accounts
+                    SET connection_status = 'revocation_pending'
+                    WHERE id = ?
+                    """,
+                    (account["id"],),
+                )
+
+        state = await self._callback_state()
+
+        with self._mock_exchange(self._provider_success):
+            response = await self.client.get(
+                "/oauth/mastodon/callback",
+                params={"state": state, "code": "dummy-code"},
+            )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Max-Age=0", response.headers["set-cookie"])
+        self.assertEqual(
+            list_accounts()[0]["connection_status"],
+            "revocation_pending",
+        )
+
     async def test_accounts_endpoint_exposes_only_public_metadata(self):
         account = save_account(
             self.settings.base_url,
@@ -344,6 +379,7 @@ class OAuthRouteTests(unittest.IsolatedAsyncioTestCase):
                 "provider_account_id",
                 "username",
                 "connected_at",
+                "connection_status",
             },
         )
         self.assertNotIn("private-test-token", response.text)

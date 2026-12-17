@@ -232,3 +232,21 @@ def init_db():
                     ADD COLUMN account_id INTEGER
                     REFERENCES connected_accounts(id)
                 """)
+
+            account_columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(connected_accounts)"
+                )
+            }
+            if "connection_status" not in account_columns:
+                connection.execute("""
+                    ALTER TABLE connected_accounts
+                    ADD COLUMN connection_status TEXT NOT NULL
+                    DEFAULT 'active'
+                    CHECK (
+                        connection_status IN (
+                            'active', 'revocation_pending', 'revoked'
+                        )
+                    )
+                """)

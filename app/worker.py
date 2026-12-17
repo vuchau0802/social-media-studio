@@ -57,7 +57,20 @@ def run_once(stop_event: Event | None = None) -> bool:
             retry_after_seconds=1, safe_to_retry=True, failure_kind="infrastructure",
         )
         return True
-    if not mark_dispatch_started(job):
+
+    try:
+        if not mark_dispatch_started(job):
+            return True
+    except ConfigurationError as error:
+        finish_attempt(
+            job,
+            "failed",
+            error=public_error_details(error),
+            retry_after_seconds=30,
+            safe_to_retry=True,
+            failure_state="blocked_configuration",
+            failure_kind="configuration",
+        )
         return True
 
     try:

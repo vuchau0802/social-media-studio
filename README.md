@@ -114,6 +114,8 @@ The script stores `STUDIO_TOKEN_ENCRYPTION_KEY` in `.env`, preserves existing ke
 
 Rebuild Docker, open the dashboard, and click **Connect Mastodon**. After authorization, the account appears in the list. Approve a Mastodon draft and select that account when scheduling. Connected accounts require the `mastodon` adapter; **Configured default** uses the existing static token or mock adapter.
 
+**Disconnect** revokes publishing authorization and removes the account from scheduling choices. Failed revocations leave the account disabled with **Retry disconnection** available. Reconnect after a completed disconnection to authorize it again. Already dispatched publications may still complete.
+
 OAuth uses S256 PKCE, ten-minute single-use state, and an HttpOnly browser-binding cookie. Tokens are encrypted with AES-256-GCM and authenticated account context; public metadata excludes credentials. Reconnecting preserves the account ID and updates its token. Each job retains its selected account ID; unavailable credentials block the job without falling back to another account.
 
 ## Workflow rules and recovery
@@ -163,6 +165,7 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 | POST | `/variants/{variant_id}/reject` | Reject draft |
 | POST | `/variants/{variant_id}/schedule` | Schedule approved text with optional `account_id` |
 | GET | `/accounts` | List public connected-account metadata |
+| POST | `/accounts/{account_id}/disconnect` | Revoke authorization from the configured dashboard origin |
 | POST | `/oauth/mastodon/start` | Start same-origin OAuth authorization |
 | GET | `/oauth/mastodon/callback` | Verify authorization and save encrypted credentials |
 | GET | `/publish-jobs` | Filter and paginate jobs |
@@ -176,7 +179,7 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **167 tests passed**. Tests cover ingestion, review, scheduling, retries, crash recovery, reconciliation, configuration, encryption, OAuth/PKCE, account-bound publishing, monitoring, and supervision. They use temporary databases and simulated provider responses.
+Latest local result: **194 tests passed**. Tests cover ingestion, review, scheduling, retries, crash recovery, reconciliation, configuration, encryption, OAuth/PKCE, account-bound publishing, revocation, monitoring, and supervision. They use temporary databases and simulated provider responses.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

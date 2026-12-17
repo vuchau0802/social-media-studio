@@ -5,24 +5,14 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, JSONResponse
 
 from app.config import load_mastodon_oauth_settings, load_token_cipher
+from app.repositories.accounts import AccountLifecycleConflict
 from app.publishers.errors import ConfigurationError
 from app.repositories.oauth_flows import FLOW_TTL_SECONDS, OAuthStateError
+from app.security.oauth import callback_origin
 from app.services.oauth import begin_oauth, complete_oauth, OAuthConnectionError
 
 router = APIRouter(prefix="/oauth/mastodon", tags=["oauth"])
 OAUTH_COOKIE = "studio_oauth_binding"
-
-
-def callback_origin(redirect_uri: str) -> str:
-    parsed = urlsplit(redirect_uri)
-    host = parsed.hostname
-    if ":" in host:
-        host = f"[{host}]"
-
-    port = parsed.port
-    default_port = 443 if parsed.scheme == "https" else 80
-    authority = f"{host}:{port}" if port and port != default_port else host
-    return f"{parsed.scheme}://{authority}"
 
 
 @router.post("/start")
@@ -136,6 +126,18 @@ def finish_connection(request: Request):
             JSONResponse(
                 status_code=error.status_code,
                 content={"detail": str(error)},
+            ),
+            clear_cookie=True,
+            secure=secure,
+        )
+    except AccountLifecycleConflict:
+        return _callback_response(
+            JSONResponse(
+                status_code=409,
+                content={
+                    "detail": "Account revocation is in progress. "
+                              "Reconnect after it finishes."
+                },
             ),
             clear_cookie=True,
             secure=secure,

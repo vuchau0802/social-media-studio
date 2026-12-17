@@ -786,6 +786,38 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
             1,
         )
 
+    async def test_schedule_api_rejects_inactive_account(self):
+        account = self._http_connected_account()
+        self.execute(
+            "UPDATE variants SET platform = 'mastodon' WHERE id = 1"
+        )
+        self.execute(
+            """
+            UPDATE connected_accounts
+            SET connection_status = 'revocation_pending'
+            WHERE id = ?
+            """,
+            (account["id"],),
+        )
+        future = (
+            datetime.now(timezone.utc) + timedelta(minutes=5)
+        ).isoformat()
+
+        with patch.dict(os.environ, {"PUBLISHER_MASTODON": "mastodon"}):
+            response = await self.client.post(
+                "/variants/1/schedule",
+                json={
+                    "scheduled_at": future,
+                    "account_id": account["id"],
+                },
+            )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            self.row("SELECT COUNT(*) FROM publish_jobs")[0],
+            1,
+        )
+
 class WorkerHeartbeatTests(DatabaseFixture, unittest.TestCase):
     def test_no_heartbeat_means_no_active_worker(self):
         self.assertFalse(has_active_worker())

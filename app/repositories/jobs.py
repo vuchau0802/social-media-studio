@@ -82,12 +82,22 @@ def insert_job(
                         )
 
                     account = connection.execute(
-                        "SELECT platform FROM connected_accounts WHERE id = ?",
+                        """
+                        SELECT platform, connection_status
+                        FROM connected_accounts
+                        WHERE id = ?
+                        """,
                         (account_id,),
                     ).fetchone()
 
                     if account is None:
                         raise LookupError("Connected account not found.")
+
+                    if account["connection_status"] != "active":
+                            raise RuntimeError(
+                            "Connected account is not active. "
+                            "Finish revocation or reconnect before scheduling."
+                        )
 
                     if account["platform"] != "mastodon":
                         raise ValueError("Invalid connected account platform.")

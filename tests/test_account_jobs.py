@@ -156,3 +156,74 @@ class AccountJobTests(unittest.TestCase):
 
         static_settings.assert_not_called()
         self.assertEqual(list_jobs()[0]["status"], "blocked_configuration")
+
+    def set_account_status(self, status):
+        with database.connect_db() as connection:
+            with connection:
+                connection.execute(
+                    """
+                    UPDATE connected_accounts
+                    SET connection_status = ?
+                    WHERE id = ?
+                    """,
+                    (status, self.account["id"]),
+                )
+
+    def test_inactive_account_cannot_receive_new_jobs(self):
+        for status in ("revocation_pending", "revoked"):
+            with self.subTest(status=status):
+                self.set_account_status(status)
+
+                with self.assertRaises(RuntimeError):
+                    insert_job(
+                        1,
+                        self.slot,
+                        account_id=self.account["id"],
+                    )
+
+                self.assertEqual(list_jobs(), [])
+
+    def test_queued_job_blocks_after_account_becomes_inactive(self):
+        insert_job(1, self.slot, account_id=self.account["id"])
+        self.set_account_status("revocation_pending")
+
+        with patch(
+            "app.publishers.registry.load_token_cipher",
+            return_value=self.cipher,
+        ):
+            with patch(
+                "app.publishers.registry.load_mastodon_settings",
+            ) as static_settings:
+                self.assertTrue(run_once())
+
+        static_settings.assert_not_called()
+        self.assertEqual(list_jobs()[0]["status"], "blocked_configuration")
+
+        with database.connect_db() as connection:
+            marker = connection.execute(
+                "SELECT dispatch_started_at FROM publish_attempts"
+            ).fetchone()[0]
+        self.assertIsNone(marker)
+
+    def test_revocation_after_credentials_load_prevents_dispatch(self):
+        insert_job(1, self.slot, account_id=self.account["id"])
+        publisher = Mock()
+
+        def load_then_disable(*args, **kwargs):
+            self.set_account_status("revocation_pending")
+            return publisher
+
+        with patch(
+            "app.worker.get_publisher",
+            side_effect=load_then_disable,
+        ):
+            self.assertTrue(run_once())
+
+        publisher.publish.assert_not_called()
+        self.assertEqual(list_jobs()[0]["status"], "blocked_configuration")
+
+        with database.connect_db() as connection:
+            marker = connection.execute(
+                "SELECT dispatch_started_at FROM publish_attempts"
+            ).fetchone()[0]
+        self.assertIsNone(marker)

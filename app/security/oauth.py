@@ -3,6 +3,7 @@ import hashlib
 import re
 import secrets
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 
 def pkce_challenge(verifier: str) -> str:
@@ -34,3 +35,19 @@ def create_oauth_secrets() -> OAuthSecrets:
         browser_binding=secrets.token_urlsafe(32),
         code_verifier=secrets.token_urlsafe(32),
     )
+
+
+def callback_origin(redirect_uri: str) -> str:
+    parsed = urlsplit(redirect_uri)
+    host = parsed.hostname
+
+    if not host:
+        raise ValueError("Invalid callback origin.")
+
+    if ":" in host:
+        host = f"[{host}]"
+
+    port = parsed.port
+    default_port = 443 if parsed.scheme == "https" else 80
+    authority = f"{host}:{port}" if port and port != default_port else host
+    return f"{parsed.scheme}://{authority}"

@@ -1,13 +1,27 @@
 import json
 import sqlite3
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from app.database import connect_db
+from app.database import begin_immediate, connect_db
 from app.security.token_cipher import TokenCipher
 
 _PUBLIC_COLUMNS = (
-    "id, platform, server_url, provider_account_id, username, connected_at"
+    "id, platform, server_url, provider_account_id, username, "
+    "connected_at, connection_status"
 )
+
+
+class AccountLifecycleConflict(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class AccountRevocation:
+    account_id: int
+    server_url: str
+    provider_account_id: str
+    encrypted_token: str = field(repr=False)
 
 
 def _token_context(server_url: str, provider_account_id: str) -> str:
@@ -54,11 +68,18 @@ def save_account(
                 DO UPDATE SET
                     username = excluded.username,
                     encrypted_token = excluded.encrypted_token,
-                    connected_at = excluded.connected_at
+                    connected_at = excluded.connected_at,
+                    connection_status = 'active'
+                WHERE connected_accounts.connection_status != 'revocation_pending'
                 RETURNING {_PUBLIC_COLUMNS}
                 """,
                 (server_url, provider_account_id, username, encrypted, now),
             ).fetchall()
+
+    if not rows:
+        raise AccountLifecycleConflict(
+            "Account revocation is in progress. Reconnect after it finishes."
+        )
 
     return dict(rows[0])
 
@@ -89,7 +110,7 @@ def load_account_token(account_id: int, *, cipher: TokenCipher) -> str:
             """
             SELECT server_url, provider_account_id, encrypted_token
             FROM connected_accounts
-            WHERE id = ?
+            WHERE id = ? AND connection_status = 'active'
             """,
             (account_id,),
         ).fetchone()
@@ -117,3 +138,99 @@ def find_account(account_id: int) -> dict | None:
         ).fetchone()
 
     return dict(row) if row is not None else None
+
+
+def begin_account_revocation(account_id: int) -> AccountRevocation | None:
+    with connect_db() as connection:
+        connection.row_factory = sqlite3.Row
+
+        with connection:
+            begin_immediate(connection)
+            account = connection.execute(
+                """
+                SELECT server_url, provider_account_id,
+                       encrypted_token, connection_status
+                FROM connected_accounts
+                WHERE id = ?
+                """,
+                (account_id,),
+            ).fetchone()
+
+            if account is None:
+                raise LookupError("Connected account not found.")
+
+            if account["connection_status"] == "revoked":
+                return None
+
+            connection.execute(
+                """
+                UPDATE connected_accounts
+                SET connection_status = 'revocation_pending'
+                WHERE id = ?
+                """,
+                (account_id,),
+            )
+
+            return AccountRevocation(
+                account_id=account_id,
+                server_url=account["server_url"],
+                provider_account_id=account["provider_account_id"],
+                encrypted_token=account["encrypted_token"],
+            )
+
+
+def decrypt_revocation_token(
+    revocation: AccountRevocation,
+    *,
+    cipher: TokenCipher,
+) -> str:
+    # Internal use by the provider revocation service.
+    return cipher.decrypt(
+        revocation.encrypted_token,
+        _token_context(
+            revocation.server_url,
+            revocation.provider_account_id,
+        ),
+    )
+
+
+def finish_account_revocation(revocation: AccountRevocation) -> dict:
+    with connect_db() as connection:
+        connection.row_factory = sqlite3.Row
+
+        with connection:
+            begin_immediate(connection)
+            rows = connection.execute(
+                f"""
+                UPDATE connected_accounts
+                SET connection_status = 'revoked',
+                    encrypted_token = ''
+                WHERE id = ?
+                  AND connection_status = 'revocation_pending'
+                  AND encrypted_token = ?
+                RETURNING {_PUBLIC_COLUMNS}
+                """,
+                (revocation.account_id, revocation.encrypted_token),
+            ).fetchall()
+
+            if rows:
+                return dict(rows[0])
+
+            account = connection.execute(
+                f"""
+                SELECT {_PUBLIC_COLUMNS}
+                FROM connected_accounts
+                WHERE id = ?
+                """,
+                (revocation.account_id,),
+            ).fetchone()
+
+            if account is None:
+                raise LookupError("Connected account not found.")
+
+            if account["connection_status"] == "revoked":
+                return dict(account)
+
+            raise AccountLifecycleConflict(
+                "Account credentials changed during revocation. Refresh its status."
+            )
