@@ -1,4 +1,8 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi.responses import JSONResponse
+from app.config import load_generation_budget_micro_usd
+from app.publishers.errors import ConfigurationError
+from app.repositories.generation_usage import generation_summary
 from app.services.posts import create_post_from_url, create_stored_post, require_post
 from app.repositories.posts import list_posts
 from app.services.url_ingestion import SourceFetchError
@@ -31,3 +35,20 @@ def get_posts(
 @router.get("/{post_id}")
 def get_post(post_id: int):
     return require_post(post_id)
+
+
+@router.get("/{post_id}/generation-usage")
+def get_generation_usage(post_id: int = Path(gt=0)):
+    require_post(post_id)
+    try:
+        budget = load_generation_budget_micro_usd()
+    except ConfigurationError:
+        raise HTTPException(
+            status_code=503,
+            detail="Generation budget configuration is unavailable.",
+            headers={"Cache-Control": "no-store"},
+        ) from None
+    return JSONResponse(
+        content=generation_summary(post_id, budget),
+        headers={"Cache-Control": "no-store"},
+    )

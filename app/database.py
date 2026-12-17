@@ -65,6 +65,24 @@ def init_db():
             """)
 
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS generation_usage (
+                    id INTEGER PRIMARY KEY,
+                    post_id INTEGER NOT NULL REFERENCES posts(id),
+                    provider TEXT NOT NULL,
+                    reserved_micro_usd INTEGER NOT NULL CHECK (reserved_micro_usd >= 0),
+                    charged_micro_usd INTEGER CHECK (charged_micro_usd >= 0),
+                    status TEXT NOT NULL DEFAULT 'reserved'
+                        CHECK (status IN ('reserved', 'completed', 'uncertain')),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    finished_at TEXT
+                )
+            """)
+            connection.execute("""
+                CREATE INDEX IF NOT EXISTS idx_generation_usage_post
+                ON generation_usage (post_id)
+            """)
+
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS publish_jobs (
                     id INTEGER PRIMARY KEY,
                     variant_id INTEGER NOT NULL REFERENCES variants(id),

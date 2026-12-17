@@ -11,6 +11,16 @@ from app.security.token_cipher import TokenCipher
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
+def load_generation_budget_micro_usd() -> int:
+    values = {**dotenv_values(ENV_PATH), **os.environ}
+    raw = (values.get("GENERATION_BUDGET_MICRO_USD") or "0").strip()
+    if not raw.isascii() or not raw.isdigit() or len(raw) > 12:
+        raise ConfigurationError(
+            "GENERATION_BUDGET_MICRO_USD must be a non-negative integer of at most 12 digits."
+        )
+    return int(raw)
+
+
 @dataclass(frozen=True)
 class MastodonSettings:
     base_url: str

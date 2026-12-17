@@ -1,0 +1,94 @@
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from app import database
+from app.config import load_generation_budget_micro_usd
+from app.publishers.errors import ConfigurationError
+from app.repositories.generation_usage import (
+    GenerationBudgetExceeded, finish_generation, reserve_generation,
+)
+from app.repositories.posts import insert_post
+from app.services.variants import create_post_variants
+
+
+class GenerationBudgetTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(setattr, database, "DB_PATH", database.DB_PATH)
+        database.DB_PATH = Path(directory.name) / "budget.db"
+        database.init_db()
+        self.post_id = insert_post("A source article.")
+
+    def test_concurrent_reservations_cannot_overspend(self):
+        def reserve(_):
+            try:
+                return reserve_generation(self.post_id, "fake", 60, 100)
+            except GenerationBudgetExceeded:
+                return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(reserve, range(2)))
+        self.assertEqual(sum(result is not None for result in results), 1)
+
+    def test_actual_charge_releases_unused_reservation(self):
+        usage_id = reserve_generation(self.post_id, "fake", 80, 100)
+        finish_generation(usage_id, actual_micro_usd=20)
+        self.assertIsInstance(reserve_generation(self.post_id, "fake", 80, 100), int)
+        with self.assertRaises(GenerationBudgetExceeded):
+            reserve_generation(self.post_id, "fake", 1, 100)
+
+    def test_uncertain_attempt_keeps_maximum_charge(self):
+        usage_id = reserve_generation(self.post_id, "fake", 100, 100)
+        finish_generation(usage_id)
+        with self.assertRaises(GenerationBudgetExceeded):
+            reserve_generation(self.post_id, "fake", 1, 100)
+
+    def test_unfinished_reservation_survives_database_reinitialization(self):
+        reserve_generation(self.post_id, "fake", 100, 100)
+        database.init_db()
+        with self.assertRaises(GenerationBudgetExceeded):
+            reserve_generation(self.post_id, "fake", 1, 100)
+
+    def test_finalization_is_idempotent_but_cannot_change_charge(self):
+        usage_id = reserve_generation(self.post_id, "fake", 10, 10)
+        with self.assertRaises(ValueError):
+            finish_generation(usage_id, actual_micro_usd=11)
+        finish_generation(usage_id, actual_micro_usd=5)
+        finish_generation(usage_id, actual_micro_usd=5)
+        with self.assertRaises(ValueError):
+            finish_generation(usage_id, actual_micro_usd=0)
+
+    def test_budget_is_separate_for_each_article(self):
+        reserve_generation(self.post_id, "fake", 100, 100)
+        other = insert_post("Another article.")
+        self.assertIsInstance(reserve_generation(other, "fake", 100, 100), int)
+        self.assertIsInstance(reserve_generation(self.post_id, "template", 0, 0), int)
+
+    def test_invalid_costs_and_missing_article_are_rejected(self):
+        for amount in (-1, True, 1.5, 10**12):
+            with self.subTest(amount=amount), self.assertRaises(ValueError):
+                reserve_generation(self.post_id, "fake", amount, 100)
+        with self.assertRaises(LookupError):
+            reserve_generation(999, "fake", 1, 100)
+
+    def test_configuration_precedence_and_invalid_values(self):
+        with patch("app.config.dotenv_values", return_value={"GENERATION_BUDGET_MICRO_USD": "25"}):
+            with patch.dict(os.environ, {"GENERATION_BUDGET_MICRO_USD": "50"}):
+                self.assertEqual(load_generation_budget_micro_usd(), 50)
+            for value in ("-1", "1.5", "NaN", "1000000000000"):
+                with patch.dict(os.environ, {"GENERATION_BUDGET_MICRO_USD": value}):
+                    with self.subTest(value=value), self.assertRaises(ConfigurationError):
+                        load_generation_budget_micro_usd()
+
+    def test_template_generation_records_zero_cost(self):
+        with patch.dict(os.environ, {"GENERATION_BUDGET_MICRO_USD": "0"}):
+            self.assertEqual(len(create_post_variants(self.post_id)), 3)
+        with database.connect_db() as connection:
+            rows = connection.execute(
+                "SELECT provider, reserved_micro_usd, charged_micro_usd, status FROM generation_usage"
+            ).fetchall()
+        self.assertEqual(rows, [("template", 0, 0, "completed")])

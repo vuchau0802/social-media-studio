@@ -1,6 +1,9 @@
 from app.profiles import validate_variant
 from app.repositories.variants import find_variant, insert_variants, list_variants, update_variant_text
 from app.generator import generate_variants
+from app.generators.grounding import validate_numeric_grounding
+from app.config import load_generation_budget_micro_usd
+from app.repositories.generation_usage import reserve_generation, finish_generation
 from app.services.posts import require_post
 
 def edit_variant(variant_id: int, text: str) -> dict:
@@ -29,10 +32,19 @@ class VariantGenerationError(ValueError):
 
 def create_post_variants(post_id: int) -> list[dict]:
     post = require_post(post_id)
-    drafts = generate_variants(post["markdown"])
+    usage_id = reserve_generation(
+        post_id, "template", 0, load_generation_budget_micro_usd(),
+    )
+    try:
+        drafts = generate_variants(post["markdown"])
+    except Exception:
+        finish_generation(usage_id)
+        raise
+    finish_generation(usage_id, actual_micro_usd=0)
 
     for draft in drafts:
         errors = validate_variant(draft["platform"], draft["text"])
+        errors.extend(validate_numeric_grounding(post["markdown"], draft["text"]))
 
         if errors:
             raise VariantGenerationError(draft["platform"], errors)

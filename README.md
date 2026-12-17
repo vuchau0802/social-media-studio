@@ -45,6 +45,10 @@ SQLite tables initialize and upgrade automatically. The default local database i
 
 ## Dashboard workflow
 
+Generation currently uses local templates at zero cost. Generated numbers and percentages must appear in the source; this presence check does not verify their meaning. Paid generation is not enabled. The budget foundation stores reservations per article in integer micro-USD (1,000,000 = USD 1); `GENERATION_BUDGET_MICRO_USD` defaults to `0`. Unfinished or uncertain reservations remain counted after a restart.
+
+Open an article to view its generation budget, spending, reservations, and remaining funds. One generation produces three platform drafts; drafts created before usage tracking do not count retroactively.
+
 1. Save pasted Markdown or a public URL, then **Open article**.
 2. **Generate drafts**, edit captions, and **Save changes**.
 3. **Approve** or **Reject** each draft. Saving edits requires fresh approval.
@@ -165,6 +169,7 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 | POST | `/variants/{variant_id}/reject` | Reject draft |
 | POST | `/variants/{variant_id}/schedule` | Schedule approved text with optional `account_id` |
 | GET | `/accounts` | List public connected-account metadata |
+| GET | `/posts/{post_id}/generation-usage` | Show article generation costs, reservations, and remaining budget |
 | POST | `/accounts/{account_id}/disconnect` | Revoke authorization from the configured dashboard origin |
 | POST | `/oauth/mastodon/start` | Start same-origin OAuth authorization |
 | GET | `/oauth/mastodon/callback` | Verify authorization and save encrypted credentials |
@@ -179,7 +184,7 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **194 tests passed**. Tests cover ingestion, review, scheduling, retries, crash recovery, reconciliation, configuration, encryption, OAuth/PKCE, account-bound publishing, revocation, monitoring, and supervision. They use temporary databases and simulated provider responses.
+Latest local result: **222 tests passed**. Tests cover ingestion, review, scheduling, retries, crash recovery, reconciliation, configuration, encryption, OAuth/PKCE, account-bound publishing, revocation, numeric grounding, generation budgets, monitoring, and supervision. They use temporary databases and simulated provider responses.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

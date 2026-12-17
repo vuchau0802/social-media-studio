@@ -7,6 +7,8 @@ const endpoints = {
     accounts: "/accounts",
 };
 let loading = false;
+let selectedArticleId = null;
+let detailBusy = false;
 let schedulingAccounts = [];
 let schedulingAccountsError = "";
 const disconnectingAccounts = new Set();
@@ -301,6 +303,7 @@ async function refresh(kinds = Object.keys(offsets)) {
         ...kinds.map(load),
         loadSystemStatus(),
         loadPublishSummary(),
+        selectedArticleId !== null && !detailBusy ? loadGenerationUsage(selectedArticleId) : Promise.resolve(),
     ]);
     const errors = results
         .filter((result) => result.status === "rejected")
@@ -397,8 +400,6 @@ articleForm.addEventListener("submit", async(event) => {
     }
 });
 
-let selectedArticleId = null;
-let detailBusy = false;
 
 const detailSection = document.getElementById("article-detail");
 const generateButton = document.getElementById("generate-drafts");
@@ -715,6 +716,26 @@ async function updateDraft(drafts, url, options, successMessage) {
     }
 }
 
+async function loadGenerationUsage(postId) {
+    const panel = document.getElementById("generation-usage");
+    const usd = (amount) => `$${(amount / 1000000).toFixed(6)}`;
+    if (selectedArticleId !== postId) return;
+    panel.className = "";
+    panel.textContent = "Checking generation usage…";
+    try {
+        const usage = await requestJson(`/posts/${postId}/generation-usage`, { cache: "no-store" });
+        if (selectedArticleId !== postId) return;
+        panel.textContent = `Budget: ${usd(usage.budget_micro_usd)} · ` +
+            `Spent: ${usd(usage.spent_micro_usd)} · Reserved: ${usd(usage.reserved_micro_usd)} · ` +
+            `Remaining: ${usd(usage.remaining_micro_usd)} · Generations: ${usage.generation_count} · ` +
+            `Uncertain: ${usage.uncertain_count}`;
+    } catch (error) {
+        if (selectedArticleId !== postId) return;
+        panel.className = "error";
+        panel.textContent = `Could not load generation usage. ${error.message}`;
+    }
+}
+
 async function openArticle(postId) {
     if (detailBusy) return;
 
@@ -728,6 +749,7 @@ async function openArticle(postId) {
     document.getElementById("detail-source").textContent = "";
     document.getElementById("detail-content").textContent = "";
     draftsContainer.replaceChildren();
+    document.getElementById("generation-usage").textContent = "";
 
     draftMessage.className = "";
     draftMessage.textContent = "Loading article and drafts…";
@@ -744,6 +766,7 @@ async function openArticle(postId) {
         document.getElementById("detail-content").textContent = post.markdown;
 
         selectedArticleId = postId;
+        await loadGenerationUsage(postId);
         renderDrafts(drafts);
         draftMessage.textContent = drafts.length ?
             `Loaded ${drafts.length} existing drafts.` :
@@ -778,6 +801,7 @@ generateButton.addEventListener("click", async() => {
             `${error.message} Reopen the article to check saved drafts before retrying.`;
         draftMessage.className = "error";
     } finally {
+        await loadGenerationUsage(selectedArticleId);
         detailBusy = false;
     }
 });

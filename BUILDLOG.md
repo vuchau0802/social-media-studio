@@ -21,7 +21,8 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 12 | Added request IDs, structured logs, dashboard error references, request timeouts, and disabled duplicate access logs. A browser error ID matched its HTTP 422 log. The runtime tracing script verified matching IDs and exclusion of a unique dummy credential; CI checks passed. The local suite reached 89 tests. |
 | December 13 | Added AES-256-GCM encryption, key configuration, encrypted account records, and safe key generation; 112 tests passed. Added OAuth configuration, S256 PKCE, expiring browser-bound single-use state, token exchange, callback handling, and dashboard connection controls. Live authorization connected @chautrongvu on techhub.social. Publisher-factory tests brought the local suite to 156. |
 | December 15 | Added account binding to jobs, API scheduling, worker lookup, and dashboard selection; 167 tests passed. Verified that job 3 used Mastodon and Account #1, published successfully, and appeared on Mastodon through Social Media Studio OAuth with Followers visibility. |
-| December 17 | Added account revocation, pending/revoked states, scheduling and dispatch guards, and an origin-protected disconnect endpoint; 194 tests passed. Added dashboard status, disconnect/retry controls, and active-account scheduling choices; browser verification pending. |
+| December 17 | Added account revocation, pending/revoked states, scheduling and dispatch guards, and an origin-protected disconnect endpoint; 194 tests passed. Dashboard disconnection was verified, and all three CI checks passed. |
+| December 17 — generation | Extracted a template provider interface, added numeric presence checks, persistent article budgets, usage summaries, and a dashboard usage panel; 222 tests passed. The browser displayed the existing article's zero-cost summary. Paid generation is not enabled. |
 
 ## Important corrections
 
@@ -43,6 +44,6 @@ Codex helped design the architecture, supplied code and commands that I applied 
 
 ## Verification summary
 
-Latest local run: **194 tests passed**, using temporary databases, dummy tokens, and simulated Mastodon responses. Manual checks covered OAuth connection, selected-account publishing, dashboard workflows, worker stop/restart monitoring, reconciliation, Docker persistence, and response-to-log tracing. GitHub Actions checks Windows, Ubuntu, and Docker.
+Latest local run: **222 tests passed**, using temporary databases, dummy tokens, and simulated provider responses. Budget tests cover concurrent reservations and crash persistence. Manual checks covered OAuth connection/disconnection, selected-account publishing, dashboard usage display, worker monitoring, reconciliation, Docker persistence, and response-to-log tracing. GitHub Actions checks Windows, Ubuntu, and Docker.
 
 Latest live verification: Docker job 3 published through encrypted Account #1 on December 15, 2026, at 12:30 PM Central. The dashboard recorded success, and the provider page identified Social Media Studio OAuth with Followers visibility. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).

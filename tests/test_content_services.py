@@ -139,6 +139,24 @@ class ContentServiceTests(unittest.TestCase):
         )
         self.assertEqual(get_post_variants(post_id), [])
 
+    def test_unsupported_number_blocks_entire_generation_batch(self):
+        post_id = create_stored_post("An article about reliable workflows.")
+        with patch("app.services.variants.generate_variants", return_value=[
+            {"platform": "mock_x", "text": "Reliable workflow lessons."},
+            {"platform": "mastodon", "text": "Trusted by 500 teams."},
+        ]):
+            with self.assertRaises(VariantGenerationError) as caught:
+                create_post_variants(post_id)
+        self.assertEqual(caught.exception.detail["platform"], "mastodon")
+        self.assertIn("absent from the source", str(caught.exception))
+        self.assertEqual(get_post_variants(post_id), [])
+
+    def test_source_numbers_survive_template_generation(self):
+        post_id = create_stored_post("We surveyed 25 teams; 40% reported improvements.")
+        drafts = create_post_variants(post_id)
+        self.assertEqual(len(drafts), 3)
+        self.assertEqual(get_post_variants(post_id), drafts)
+
     def test_missing_article_cannot_generate_or_list_drafts(self):
         with self.assertRaises(PostNotFoundError):
             create_post_variants(999)
