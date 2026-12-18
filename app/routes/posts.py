@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Path, Query
 from fastapi.responses import JSONResponse
 from app.config import load_generation_budget_micro_usd
 from app.publishers.errors import ConfigurationError
-from app.repositories.generation_usage import generation_summary
+from app.repositories.generation_usage import generation_summary, list_generation_usage
 from app.services.posts import create_post_from_url, create_stored_post, require_post
 from app.repositories.posts import list_posts
 from app.services.url_ingestion import SourceFetchError
@@ -50,5 +50,22 @@ def get_generation_usage(post_id: int = Path(gt=0)):
         ) from None
     return JSONResponse(
         content=generation_summary(post_id, budget),
+        headers={"Cache-Control": "no-store"},
+    )
+
+@router.get("/{post_id}/generation-history")
+def get_generation_history(
+    post_id: int = Path(gt=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    require_post(post_id)
+
+    return JSONResponse(
+        content=list_generation_usage(
+            post_id,
+            limit=limit,
+            offset=offset,
+        ),
         headers={"Cache-Control": "no-store"},
     )

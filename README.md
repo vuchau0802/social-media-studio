@@ -49,6 +49,8 @@ Generation supports local templates and Gemini. Platform limits and numeric pres
 
 Open an article to view generation usage and reported input, output, and thinking tokens. Missing metadata stays unknown; totals cover reported attempts only. Attempt counts include failures; a successful attempt produces three drafts. Older drafts do not count retroactively.
 
+The paginated attempt history shows each provider/model, status, UTC timestamps, and token counts. Completed attempts may still produce captions that fail validation.
+
 1. Save pasted Markdown or a public URL, then **Open article**.
 2. **Generate drafts**, edit captions, and **Save changes**.
 3. **Approve** or **Reject** each draft. Saving edits requires fresh approval.
@@ -193,6 +195,7 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 | POST | `/variants/{variant_id}/schedule` | Schedule approved text with optional `account_id` |
 | GET | `/accounts` | List public connected-account metadata |
 | GET | `/posts/{post_id}/generation-usage` | Show generation costs, reservations, remaining budget, and token totals |
+| GET | `/posts/{post_id}/generation-history` | List generation attempts with limit/offset pagination |
 | POST | `/accounts/{account_id}/disconnect` | Revoke authorization from the configured dashboard origin |
 | POST | `/oauth/mastodon/start` | Start same-origin OAuth authorization |
 | GET | `/oauth/mastodon/callback` | Verify authorization and save encrypted credentials |
@@ -207,7 +210,7 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **248 tests passed**, using temporary databases and simulated providers. Live `gemini-3.5-flash-lite` generation saved three drafts and reported 229 input, 172 output, and 0 thinking tokens.
+Latest local result: **252 tests passed**, using temporary databases and simulated providers. Live Gemini generation reported 229 input, 172 output, and 0 thinking tokens. Dashboard history displayed the completed attempt and two earlier uncertain attempts.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

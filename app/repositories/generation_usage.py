@@ -175,3 +175,37 @@ def finish_generation(
                     usage_id,
                 ),
             )
+
+def list_generation_usage(
+    post_id: int,
+    *,
+    limit: int = 20,
+    offset: int = 0,
+) -> list[dict]:
+    if not 1 <= limit <= 100 or offset < 0:
+        raise ValueError(
+            "Limit must be 1–100 and offset must be non-negative."
+        )
+
+    columns = (
+        "id", "provider", "status", "created_at", "finished_at",
+        "reserved_micro_usd", "charged_micro_usd",
+        "input_tokens", "output_tokens", "thinking_tokens",
+    )
+
+    with connect_db() as connection:
+        rows = connection.execute(
+            f"""
+            SELECT {", ".join(columns)}
+            FROM generation_usage
+            WHERE post_id = ?
+            ORDER BY id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (post_id, limit, offset),
+        ).fetchall()
+
+    return [
+        dict(zip(columns, row))
+        for row in rows
+    ]

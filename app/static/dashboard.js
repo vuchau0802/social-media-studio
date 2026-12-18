@@ -9,6 +9,7 @@ const endpoints = {
 let loading = false;
 let selectedArticleId = null;
 let detailBusy = false;
+let generationHistoryRequest = 0;
 let schedulingAccounts = [];
 let schedulingAccountsError = "";
 const disconnectingAccounts = new Set();
@@ -716,6 +717,90 @@ async function updateDraft(drafts, url, options, successMessage) {
     }
 }
 
+async function loadGenerationHistory(postId, offset = 0) {
+    if (selectedArticleId !== postId) return;
+
+    const requestId = ++generationHistoryRequest;
+    const container = document.getElementById("generation-history");
+    container.replaceChildren(element("p", "Loading attempts…"));
+
+    try {
+        const rows = await requestJson(
+            `/posts/${postId}/generation-history?limit=${pageSize + 1}&offset=${offset}`,
+            { cache: "no-store" },
+        );
+
+        if (
+            selectedArticleId !== postId ||
+            requestId !== generationHistoryRequest
+        ) return;
+
+        container.replaceChildren();
+
+        if (rows.length === 0) {
+            container.append(element("p", "No attempts on this page."));
+        }
+
+        const tokenText = (value) =>
+            value == null ? "Unknown" : value.toLocaleString();
+
+        for (const row of rows.slice(0, pageSize)) {
+            const card = document.createElement("article");
+            card.append(
+                element("h4", `Attempt #${row.id} · ${row.status}`),
+                element("p", row.provider, "meta"),
+                element(
+                    "p",
+                    `Started: ${row.created_at} UTC` +
+                    (row.finished_at ? ` · Finished: ${row.finished_at} UTC` : ""),
+                    "meta",
+                ),
+                element(
+                    "p",
+                    `Input: ${tokenText(row.input_tokens)} · ` +
+                    `Output: ${tokenText(row.output_tokens)} · ` +
+                    `Thinking: ${tokenText(row.thinking_tokens)}`,
+                ),
+            );
+            container.append(card);
+        }
+
+        const navigation = document.createElement("nav");
+        navigation.setAttribute("aria-label", "Generation attempt pages");
+        const previous = element("button", "Previous");
+        previous.type = "button";
+        previous.disabled = offset === 0;
+        previous.addEventListener("click", () => {
+            loadGenerationHistory(postId, Math.max(0, offset - pageSize));
+        });
+
+        const next = element("button", "Next");
+        next.type = "button";
+        next.disabled = rows.length <= pageSize;
+        next.addEventListener("click", () => {
+            loadGenerationHistory(postId, offset + pageSize);
+        });
+
+        navigation.append(
+            previous,
+            element("span", `Page ${offset / pageSize + 1}`),
+            next,
+        );
+        container.append(navigation);
+    } catch (error) {
+        if (
+            selectedArticleId !== postId ||
+            requestId !== generationHistoryRequest
+        ) return;
+
+        container.replaceChildren(element(
+            "p",
+            `Could not load generation attempts. ${error.message}`,
+            "error",
+        ));
+    }
+}
+
 async function loadGenerationUsage(postId) {
     const panel = document.getElementById("generation-usage");
     const usd = (amount) => `$${(amount / 1000000).toFixed(6)}`;
@@ -743,6 +828,10 @@ async function loadGenerationUsage(postId) {
         if (selectedArticleId !== postId) return;
         panel.className = "error";
         panel.textContent = `Could not load generation usage. ${error.message}`;
+    } finally {
+        if (selectedArticleId === postId) {
+            await loadGenerationHistory(postId);
+        }
     }
 }
 
@@ -760,6 +849,8 @@ async function openArticle(postId) {
     document.getElementById("detail-content").textContent = "";
     draftsContainer.replaceChildren();
     document.getElementById("generation-usage").textContent = "";
+    generationHistoryRequest++;
+    document.getElementById("generation-history").replaceChildren();
 
     draftMessage.className = "";
     draftMessage.textContent = "Loading article and drafts…";
