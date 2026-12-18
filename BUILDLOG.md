@@ -24,6 +24,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 17 | Added account revocation, pending/revoked states, scheduling and dispatch guards, and an origin-protected disconnect endpoint; 194 tests passed. Dashboard disconnection was verified, and all three CI checks passed. |
 | December 17 — generation | Extracted a template provider interface, added numeric presence checks, persistent article budgets, usage summaries, and a dashboard usage panel; 222 tests passed. The browser displayed the existing article's zero-cost summary. Paid generation is not enabled. |
 | December 17 — Gemini | Added Gemini configuration, bounded requests, safe errors, and usage tracking. Live `gemini-3.5-flash-lite` generation saved three drafts. Improved rejection/timeout tracking; 236 tests passed. |
+| December 18 — tokens | Persisted input/output/thinking tokens and added API totals and dashboard display; 248 tests passed. Article #3 saved three drafts with 229 input, 172 output, and 0 thinking tokens. Two earlier failed attempts retained unknown metadata. |
 
 ## Important corrections
 
@@ -46,6 +47,6 @@ Codex helped design the architecture, supplied code and commands that I applied 
 
 ## Verification summary
 
-Latest local run: **236 tests passed** with temporary databases and simulated providers. Live Gemini generation produced three drafts; the usage panel showed three attempts and two earlier uncertain failures. Other manual checks covered OAuth, publication, disconnection, recovery, Docker persistence, and request tracing. Gemini changes still need CI verification.
+Latest local run: **248 tests passed** with temporary databases and simulated providers. Live token reporting was verified in the dashboard. The prior Gemini commit passed all three CI checks; token-tracking changes await CI. Other manual checks covered OAuth, publication, disconnection, recovery, Docker persistence, and request tracing.
 
 Live publishing verification: Docker job 3 used encrypted Account #1 on December 15, 2026, at 12:30 PM Central. Mastodon identified Social Media Studio OAuth with Followers visibility. [Verified post](https://techhub.social/@chautrongvu/117791745728305699).

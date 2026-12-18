@@ -47,7 +47,7 @@ SQLite tables initialize and upgrade automatically. The default local database i
 
 Generation supports local templates and Gemini. Platform limits and numeric presence checks apply before drafts are saved; human review is still required. Article budgets use integer micro-USD (1,000,000 = USD 1); unfinished or uncertain reservations remain counted after a restart.
 
-Open an article to view generation usage. The count includes attempts, including failures; a successful attempt produces three drafts. Older drafts do not count retroactively.
+Open an article to view generation usage and reported input, output, and thinking tokens. Missing metadata stays unknown; totals cover reported attempts only. Attempt counts include failures; a successful attempt produces three drafts. Older drafts do not count retroactively.
 
 1. Save pasted Markdown or a public URL, then **Open article**.
 2. **Generate drafts**, edit captions, and **Save changes**.
@@ -192,7 +192,7 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 | POST | `/variants/{variant_id}/reject` | Reject draft |
 | POST | `/variants/{variant_id}/schedule` | Schedule approved text with optional `account_id` |
 | GET | `/accounts` | List public connected-account metadata |
-| GET | `/posts/{post_id}/generation-usage` | Show article generation costs, reservations, and remaining budget |
+| GET | `/posts/{post_id}/generation-usage` | Show generation costs, reservations, remaining budget, and token totals |
 | POST | `/accounts/{account_id}/disconnect` | Revoke authorization from the configured dashboard origin |
 | POST | `/oauth/mastodon/start` | Start same-origin OAuth authorization |
 | GET | `/oauth/mastodon/callback` | Verify authorization and save encrypted credentials |
@@ -207,7 +207,7 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **236 tests passed**, using temporary databases and simulated provider responses. Coverage includes publishing recovery, OAuth, revocation, Gemini generation, grounding, budgets, and monitoring. Live Gemini generation produced three reviewable drafts with `gemini-3.5-flash-lite`.
+Latest local result: **248 tests passed**, using temporary databases and simulated providers. Live `gemini-3.5-flash-lite` generation saved three drafts and reported 229 input, 172 output, and 0 thinking tokens.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

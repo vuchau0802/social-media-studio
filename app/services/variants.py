@@ -6,7 +6,7 @@ from app.config import load_generation_budget_micro_usd
 from app.repositories.generation_usage import reserve_generation, finish_generation
 from app.services.posts import require_post
 from app.generators.registry import get_caption_generator
-from app.generators.gemini import GeminiGenerationError
+from app.generators.gemini import GeminiCaptionGenerator, GeminiGenerationError
 
 def edit_variant(variant_id: int, text: str) -> dict:
     variant = find_variant(variant_id)
@@ -31,6 +31,19 @@ class VariantGenerationError(ValueError):
         self.detail = {"platform": platform, "errors": errors}
         super().__init__(" ".join(errors))
 
+def _generation_tokens(provider) -> tuple[int, int, int] | None:
+    if not isinstance(provider, GeminiCaptionGenerator):
+        return None
+
+    usage = provider.last_usage
+    if usage is None:
+        return None
+
+    return (
+        usage.input_tokens,
+        usage.output_tokens,
+        usage.thinking_tokens,
+    )
 
 def create_post_variants(post_id: int) -> list[dict]:
     post = require_post(post_id)
@@ -53,13 +66,21 @@ def create_post_variants(post_id: int) -> list[dict]:
         finish_generation(
             usage_id,
             actual_micro_usd=None if error.uncertain else 0,
+            token_usage=_generation_tokens(provider),
         )
         raise
     except Exception:
-        finish_generation(usage_id)
+        finish_generation(
+            usage_id,
+            token_usage=_generation_tokens(provider),
+        )
         raise
 
-    finish_generation(usage_id, actual_micro_usd=0)
+    finish_generation(
+        usage_id,
+        actual_micro_usd=0,
+        token_usage=_generation_tokens(provider),
+    )
 
     for draft in drafts:
         errors = validate_variant(

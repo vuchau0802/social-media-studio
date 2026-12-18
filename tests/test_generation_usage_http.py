@@ -42,6 +42,13 @@ class GenerationUsageHTTPTests(unittest.IsolatedAsyncioTestCase):
             "post_id": self.post_id, "currency": "USD", "budget_micro_usd": 100,
             "spent_micro_usd": 0, "reserved_micro_usd": 0, "remaining_micro_usd": 100,
             "generation_count": 0, "pending_count": 0, "uncertain_count": 0,
+            "token_usage": {
+                "input_tokens": None,
+                "output_tokens": None,
+                "thinking_tokens": None,
+                "reported_generations": 0,
+                "missing_generations": 0,
+            },
         })
         await self.usage()
         with database.connect_db() as connection:
@@ -80,3 +87,61 @@ class GenerationUsageHTTPTests(unittest.IsolatedAsyncioTestCase):
         response = await self.usage()
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("private-configuration-value", response.text)
+
+    async def test_reported_tokens_are_summed_and_missing_are_counted(self):
+        for tokens in ((120, 80, 30), (100, 50, 0)):
+            usage_id = reserve_generation(
+                self.post_id, "gemini:test", 0, 100
+            )
+            finish_generation(
+                usage_id,
+                actual_micro_usd=0,
+                token_usage=tokens,
+            )
+
+        reserve_generation(self.post_id, "gemini:test", 0, 100)
+        result = (await self.usage()).json()["token_usage"]
+        self.assertEqual(result, {
+            "input_tokens": 220,
+            "output_tokens": 130,
+            "thinking_tokens": 30,
+            "reported_generations": 2,
+            "missing_generations": 1,
+        })
+
+    async def test_template_usage_does_not_count_as_missing_gemini_metadata(self):
+        usage_id = reserve_generation(
+            self.post_id, "template", 0, 100
+        )
+        finish_generation(usage_id, actual_micro_usd=0)
+        result = (await self.usage()).json()["token_usage"]
+        self.assertIsNone(result["input_tokens"])
+        self.assertEqual(result["reported_generations"], 0)
+        self.assertEqual(result["missing_generations"], 0)
+
+    async def test_zero_tokens_are_known_and_other_articles_are_excluded(self):
+        usage_id = reserve_generation(
+            self.post_id, "gemini:test", 0, 100
+        )
+        finish_generation(
+            usage_id,
+            actual_micro_usd=0,
+            token_usage=(0, 0, 0),
+        )
+        other = insert_post("Another article.")
+        other_usage = reserve_generation(
+            other, "gemini:test", 0, 100
+        )
+        finish_generation(
+            other_usage,
+            actual_micro_usd=0,
+            token_usage=(999, 999, 999),
+        )
+        result = (await self.usage()).json()["token_usage"]
+        self.assertEqual(result, {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "thinking_tokens": 0,
+            "reported_generations": 1,
+            "missing_generations": 0,
+        })

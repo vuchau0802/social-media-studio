@@ -1,11 +1,38 @@
 import json
-
 import httpx
 
+from dataclasses import dataclass
 from app.config import GeminiSettings
 from app.generators.base import CaptionDraft
 from app.profiles import PROFILES
 
+@dataclass(frozen=True)
+class GeminiTokenUsage:
+    input_tokens: int
+    output_tokens: int
+    thinking_tokens: int
+
+
+def parse_token_usage(response: dict) -> GeminiTokenUsage | None:
+    metadata = response.get("usageMetadata")
+
+    if not isinstance(metadata, dict):
+        return None
+
+    values = []
+    for name in (
+        "promptTokenCount",
+        "candidatesTokenCount",
+        "thoughtsTokenCount",
+    ):
+        value = metadata.get(name, 0)
+
+        if type(value) is not int or not 0 <= value <= 1_000_000_000:
+            return None
+
+        values.append(value)
+
+    return GeminiTokenUsage(*values)
 
 class GeminiGenerationError(RuntimeError):
     def __init__(
@@ -29,8 +56,10 @@ class GeminiCaptionGenerator:
     ):
         self._settings = settings
         self._transport = transport
+        self.last_usage: GeminiTokenUsage | None = None
 
     def generate(self, markdown: str) -> list[CaptionDraft]:
+        self.last_usage = None
         if not markdown.strip():
             raise GeminiGenerationError("Article text is required.", 422)
 
@@ -130,6 +159,10 @@ class GeminiCaptionGenerator:
 
         try:
             result = json.loads(body)
+            if not isinstance(result, dict):
+                raise ValueError
+
+            self.last_usage = parse_token_usage(result)
             candidates = result["candidates"]
 
             if len(candidates) != 1:

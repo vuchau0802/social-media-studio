@@ -77,6 +77,21 @@ def init_db():
                     finished_at TEXT
                 )
             """)
+            usage_columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(generation_usage)"
+                )
+            }
+            for column in ("input_tokens", "output_tokens", "thinking_tokens"):
+                if column not in usage_columns:
+                    connection.execute(
+                        f"""
+                        ALTER TABLE generation_usage
+                        ADD COLUMN {column} INTEGER
+                        CHECK ({column} BETWEEN 0 AND 1000000000)
+                        """
+                    )
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS idx_generation_usage_post
                 ON generation_usage (post_id)

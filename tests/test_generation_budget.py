@@ -92,3 +92,88 @@ class GenerationBudgetTests(unittest.TestCase):
                 "SELECT provider, reserved_micro_usd, charged_micro_usd, status FROM generation_usage"
             ).fetchall()
         self.assertEqual(rows, [("template", 0, 0, "completed")])
+
+    def test_token_counts_are_persisted(self):
+        usage_id = reserve_generation(
+            self.post_id, "fake", 0, 0
+        )
+        finish_generation(
+            usage_id,
+            actual_micro_usd=0,
+            token_usage=(120, 80, 30),
+        )
+
+        database.init_db()
+
+        with database.connect_db() as connection:
+            row = connection.execute(
+                """
+                SELECT input_tokens, output_tokens, thinking_tokens
+                FROM generation_usage WHERE id = ?
+                """,
+                (usage_id,),
+            ).fetchone()
+
+        self.assertEqual(row, (120, 80, 30))
+
+    def test_missing_token_metadata_remains_unknown(self):
+        usage_id = reserve_generation(
+            self.post_id, "fake", 0, 0
+        )
+        finish_generation(usage_id, actual_micro_usd=0)
+
+        with database.connect_db() as connection:
+            row = connection.execute(
+                """
+                SELECT input_tokens, output_tokens, thinking_tokens
+                FROM generation_usage WHERE id = ?
+                """,
+                (usage_id,),
+            ).fetchone()
+
+        self.assertEqual(row, (None, None, None))
+
+    def test_invalid_token_counts_do_not_finalize_usage(self):
+        usage_id = reserve_generation(
+            self.post_id, "fake", 0, 0
+        )
+
+        for tokens in (
+            (-1, 0, 0),
+            (True, 0, 0),
+            (1.5, 0, 0),
+            (1_000_000_001, 0, 0),
+            (1, 2),
+        ):
+            with self.subTest(tokens=tokens):
+                with self.assertRaises(ValueError):
+                    finish_generation(
+                        usage_id,
+                        actual_micro_usd=0,
+                        token_usage=tokens,
+                    )
+
+        finish_generation(
+            usage_id,
+            actual_micro_usd=0,
+            token_usage=(1, 2, 0),
+        )
+
+    def test_finalized_token_counts_cannot_be_overwritten(self):
+        usage_id = reserve_generation(
+            self.post_id, "fake", 0, 0
+        )
+
+        for _ in range(2):
+            finish_generation(
+                usage_id,
+                actual_micro_usd=0,
+                token_usage=(120, 80, 0),
+            )
+
+        with self.assertRaises(ValueError):
+            finish_generation(
+                usage_id,
+                actual_micro_usd=0,
+                token_usage=(0, 0, 0),
+            )

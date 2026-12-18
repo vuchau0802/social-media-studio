@@ -729,6 +729,16 @@ async function loadGenerationUsage(postId) {
             `Spent: ${usd(usage.spent_micro_usd)} · Reserved: ${usd(usage.reserved_micro_usd)} · ` +
             `Remaining: ${usd(usage.remaining_micro_usd)} · Generations: ${usage.generation_count} · ` +
             `Uncertain: ${usage.uncertain_count}`;
+        const tokens = usage.token_usage;
+        const displayTokens = (value) =>
+            value == null ? "Unknown" : value.toLocaleString();
+
+        panel.textContent +=
+            ` · Input tokens: ${displayTokens(tokens.input_tokens)}` +
+            ` · Output tokens: ${displayTokens(tokens.output_tokens)}` +
+            ` · Thinking tokens: ${displayTokens(tokens.thinking_tokens)}` +
+            ` · Token reports: ${tokens.reported_generations}` +
+            ` · Gemini attempts without metadata: ${tokens.missing_generations}`;
     } catch (error) {
         if (selectedArticleId !== postId) return;
         panel.className = "error";
