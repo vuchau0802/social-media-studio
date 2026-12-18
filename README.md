@@ -45,9 +45,9 @@ SQLite tables initialize and upgrade automatically. The default local database i
 
 ## Dashboard workflow
 
-Generation currently uses local templates at zero cost. Generated numbers and percentages must appear in the source; this presence check does not verify their meaning. Paid generation is not enabled. The budget foundation stores reservations per article in integer micro-USD (1,000,000 = USD 1); `GENERATION_BUDGET_MICRO_USD` defaults to `0`. Unfinished or uncertain reservations remain counted after a restart.
+Generation supports local templates and Gemini. Platform limits and numeric presence checks apply before drafts are saved; human review is still required. Article budgets use integer micro-USD (1,000,000 = USD 1); unfinished or uncertain reservations remain counted after a restart.
 
-Open an article to view its generation budget, spending, reservations, and remaining funds. One generation produces three platform drafts; drafts created before usage tracking do not count retroactively.
+Open an article to view generation usage. The count includes attempts, including failures; a successful attempt produces three drafts. Older drafts do not count retroactively.
 
 1. Save pasted Markdown or a public URL, then **Open article**.
 2. **Generate drafts**, edit captions, and **Save changes**.
@@ -76,6 +76,29 @@ Create `.env` without overwriting an existing file:
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
+
+### Gemini captions
+
+Keep these settings in the ignored `.env`:
+
+```dotenv
+CAPTION_GENERATOR=template
+GEMINI_API_KEY=your_private_key
+GEMINI_MODEL=gemini-3.5-flash-lite
+GENERATION_BUDGET_MICRO_USD=0
+```
+
+Templates remain the default. To enable Gemini in Docker while local tests use templates:
+
+```powershell
+$env:CAPTION_GENERATOR = 'gemini'
+docker compose up --build -d
+Remove-Item Env:CAPTION_GENERATOR
+```
+
+Use a Google Free Tier project. Recorded Gemini costs assume that tier; the app cannot prevent charges on a paid project. Requests have bounded input/output and no automatic retries. Definite rejections are finalized; timeouts and server failures remain uncertain. No provider or model fallback occurs.
+
+### Mastodon publishing
 
 For real Mastodon publishing, configure an HTTPS server origin and an application token with `read:accounts` and `write:statuses` permissions:
 
@@ -184,8 +207,8 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **222 tests passed**. Tests cover ingestion, review, scheduling, retries, crash recovery, reconciliation, configuration, encryption, OAuth/PKCE, account-bound publishing, revocation, numeric grounding, generation budgets, monitoring, and supervision. They use temporary databases and simulated provider responses.
+Latest local result: **236 tests passed**, using temporary databases and simulated provider responses. Coverage includes publishing recovery, OAuth, revocation, Gemini generation, grounding, budgets, and monitoring. Live Gemini generation produced three reviewable drafts with `gemini-3.5-flash-lite`.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 
-Routes handle HTTP, services enforce workflow rules, repositories access SQLite, and publisher adapters implement `publish(text, idempotency_key)`. Templates generate captions without model API costs. See [DESIGN.md](DESIGN.md) for design and [BUILDLOG.md](BUILDLOG.md) for implementation and verification history.
+Routes handle HTTP, services enforce workflow rules, repositories access SQLite, and adapters handle caption generation or publication. See [DESIGN.md](DESIGN.md) and [BUILDLOG.md](BUILDLOG.md).

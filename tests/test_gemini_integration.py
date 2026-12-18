@@ -1,0 +1,210 @@
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import httpx
+
+from app import database
+from app.config import GeminiSettings
+from app.generators.gemini import GeminiCaptionGenerator
+from app.main import app
+from app.publishers.errors import ConfigurationError
+from app.repositories.posts import insert_post
+from app.repositories.variants import list_variants
+
+
+CAPTIONS = {
+    "mock_x": "Lessons from reliable publishing.",
+    "mock_linkedin": "Practical lessons from reliable publishing.",
+    "mastodon": "Sharing lessons from reliable publishing.",
+}
+
+
+def response_body(captions):
+    return {
+        "candidates": [{
+            "finishReason": "STOP",
+            "content": {
+                "parts": [{"text": json.dumps(captions)}],
+            },
+        }],
+    }
+
+
+class GeminiIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(setattr, database, "DB_PATH", database.DB_PATH)
+
+        database.DB_PATH = Path(directory.name) / "gemini.db"
+        database.init_db()
+        self.post_id = insert_post("Lessons from reliable publishing.")
+        self.requests = []
+
+        budget_patch = patch(
+            "app.services.variants.load_generation_budget_micro_usd",
+            return_value=0,
+        )
+        budget_patch.start()
+        self.addCleanup(budget_patch.stop)
+
+    async def asyncSetUp(self):
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        )
+        self.addAsyncCleanup(self.client.aclose)
+
+    async def generate(self, handler):
+        def record_request(request):
+            self.requests.append(request)
+            return handler(request)
+
+        provider = GeminiCaptionGenerator(
+            GeminiSettings(
+                api_key="dummy-test-key",
+                model="gemini-2.5-flash-lite",
+            ),
+            transport=httpx.MockTransport(record_request),
+        )
+
+        with patch(
+            "app.services.variants.get_caption_generator",
+            return_value=("gemini:gemini-2.5-flash-lite", provider),
+        ):
+            return await self.client.post(
+                f"/posts/{self.post_id}/variants"
+            )
+
+    def usage(self):
+        with database.connect_db() as connection:
+            return connection.execute(
+                """
+                SELECT provider, status, charged_micro_usd
+                FROM generation_usage
+                """
+            ).fetchall()
+
+    async def test_success_saves_drafts_and_records_zero_cost(self):
+        response = await self.generate(
+            lambda request: httpx.Response(
+                200,
+                json=response_body(CAPTIONS),
+            )
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(len(response.json()), 3)
+        self.assertTrue(
+            all(draft["status"] == "draft" for draft in response.json())
+        )
+        self.assertEqual(len(list_variants(self.post_id)), 3)
+        self.assertEqual(self.usage(), [
+            ("gemini:gemini-2.5-flash-lite", "completed", 0),
+        ])
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_unsupported_number_rejects_entire_batch(self):
+        captions = {**CAPTIONS, "mastodon": "Trusted by 500 teams."}
+
+        response = await self.generate(
+            lambda request: httpx.Response(
+                200,
+                json=response_body(captions),
+            )
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("absent from the source", response.text)
+        self.assertEqual(list_variants(self.post_id), [])
+        self.assertEqual(self.usage()[0][1], "completed")
+
+    async def test_platform_violation_rejects_entire_batch(self):
+        captions = {
+            **CAPTIONS,
+            "mock_linkedin": "Read these publishing lessons!",
+        }
+
+        response = await self.generate(
+            lambda request: httpx.Response(
+                200,
+                json=response_body(captions),
+            )
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(list_variants(self.post_id), [])
+
+    async def test_quota_error_is_safe_and_not_retried(self):
+        response = await self.generate(
+            lambda request: httpx.Response(
+                429,
+                text="private-provider-details",
+            )
+        )
+
+        self.assertEqual(response.status_code, 429)
+        self.assertNotIn("private-provider-details", response.text)
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(list_variants(self.post_id), [])
+        self.assertEqual(self.usage()[0][1], "completed")
+
+    async def test_timeout_is_safe_and_not_retried(self):
+        def timeout(request):
+            raise httpx.ReadTimeout(
+                "private-network-details",
+                request=request,
+            )
+
+        response = await self.generate(timeout)
+
+        self.assertEqual(response.status_code, 504)
+        self.assertNotIn("private-network-details", response.text)
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(list_variants(self.post_id), [])
+        self.assertEqual(self.usage()[0][1], "uncertain")
+
+    async def test_configuration_failure_does_not_start_generation(self):
+        with patch(
+            "app.services.variants.get_caption_generator",
+            side_effect=ConfigurationError("private-config-details"),
+        ):
+            response = await self.client.post(
+                f"/posts/{self.post_id}/variants"
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("private-config-details", response.text)
+        self.assertEqual(self.usage(), [])
+        self.assertEqual(list_variants(self.post_id), [])
+
+    async def test_model_not_found_is_not_uncertain(self):
+        response = await self.generate(
+            lambda request: httpx.Response(
+                404,
+                text="private-provider-details",
+            )
+        )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("private-provider-details", response.text)
+        self.assertEqual(list_variants(self.post_id), [])
+        self.assertEqual(self.usage()[0][1:], ("completed", 0))
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_provider_server_failure_remains_uncertain(self):
+        response = await self.generate(
+            lambda request: httpx.Response(
+                503,
+                text="private-provider-details",
+            )
+        )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("private-provider-details", response.text)
+        self.assertEqual(list_variants(self.post_id), [])
+        self.assertEqual(self.usage()[0][1:], ("uncertain", None))
+        self.assertEqual(len(self.requests), 1)

@@ -3,6 +3,8 @@ from app.schemas import ScheduleCreate, VariantEdit
 from app.services.review import review_variant
 from app.services.scheduling import schedule_variant
 from app.services.variants import VariantGenerationError, create_post_variants, edit_variant, get_post_variants
+from app.generators.gemini import GeminiGenerationError
+from app.publishers.errors import ConfigurationError
 
 router = APIRouter(tags=["variants"])
 
@@ -10,6 +12,16 @@ router = APIRouter(tags=["variants"])
 def create_variants(post_id: int):
     try:
         return create_post_variants(post_id)
+    except ConfigurationError:
+        raise HTTPException(
+            status_code=503,
+            detail="Caption generation configuration is unavailable.",
+        ) from None
+    except GeminiGenerationError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail=str(error),
+        ) from None
     except VariantGenerationError as error:
         raise HTTPException(
             status_code=422,

@@ -2,7 +2,7 @@
 
 ## Project and AI assistance
 
-Built Social Media Studio as a standalone FastAPI application with SQLite, platform adapters, a background worker, and a browser dashboard. Captions use deterministic templates and stored article text, with no model API costs.
+Built Social Media Studio with FastAPI, SQLite, platform adapters, a worker, and a browser dashboard. Captions use local templates or Gemini with source validation and human approval.
 
 Codex helped design the architecture, supplied code and commands that I applied locally, and edited files directly when requested. I ran local tests and browser checks and shared their output. AI assistance included debugging, reliability reviews, regression tests, and documentation.
 
@@ -23,6 +23,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 15 | Added account binding to jobs, API scheduling, worker lookup, and dashboard selection; 167 tests passed. Verified that job 3 used Mastodon and Account #1, published successfully, and appeared on Mastodon through Social Media Studio OAuth with Followers visibility. |
 | December 17 | Added account revocation, pending/revoked states, scheduling and dispatch guards, and an origin-protected disconnect endpoint; 194 tests passed. Dashboard disconnection was verified, and all three CI checks passed. |
 | December 17 — generation | Extracted a template provider interface, added numeric presence checks, persistent article budgets, usage summaries, and a dashboard usage panel; 222 tests passed. The browser displayed the existing article's zero-cost summary. Paid generation is not enabled. |
+| December 17 — Gemini | Added Gemini configuration, bounded requests, safe errors, and usage tracking. Live `gemini-3.5-flash-lite` generation saved three drafts. Improved rejection/timeout tracking; 236 tests passed. |
 
 ## Important corrections
 
@@ -32,6 +33,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 - A scheduled job stayed pending while only the API was running. Starting the worker published it; the combined launcher runs both processes.
 - A nested test method was not discovered. Fixing indentation restored the expected test count.
 - An older cached dashboard script left overview totals blank. Versioned asset URLs and a rebuild/reload loaded the updated script.
+- Gemini listed `gemini-2.5-flash-lite` but rejected new-user requests with 404. Switching to `gemini-3.5-flash-lite` resolved it. Earlier uncertain records were preserved.
 
 ## Design and security decisions
 
@@ -44,6 +46,6 @@ Codex helped design the architecture, supplied code and commands that I applied 
 
 ## Verification summary
 
-Latest local run: **222 tests passed**, using temporary databases, dummy tokens, and simulated provider responses. Budget tests cover concurrent reservations and crash persistence. Manual checks covered OAuth connection/disconnection, selected-account publishing, dashboard usage display, worker monitoring, reconciliation, Docker persistence, and response-to-log tracing. GitHub Actions checks Windows, Ubuntu, and Docker.
+Latest local run: **236 tests passed** with temporary databases and simulated providers. Live Gemini generation produced three drafts; the usage panel showed three attempts and two earlier uncertain failures. Other manual checks covered OAuth, publication, disconnection, recovery, Docker persistence, and request tracing. Gemini changes still need CI verification.
 
-Latest live verification: Docker job 3 published through encrypted Account #1 on December 15, 2026, at 12:30 PM Central. The dashboard recorded success, and the provider page identified Social Media Studio OAuth with Followers visibility. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
+Live publishing verification: Docker job 3 used encrypted Account #1 on December 15, 2026, at 12:30 PM Central. Mastodon identified Social Media Studio OAuth with Followers visibility. [Verified post](https://techhub.social/@chautrongvu/117791745728305699).

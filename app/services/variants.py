@@ -5,6 +5,8 @@ from app.generators.grounding import validate_numeric_grounding
 from app.config import load_generation_budget_micro_usd
 from app.repositories.generation_usage import reserve_generation, finish_generation
 from app.services.posts import require_post
+from app.generators.registry import get_caption_generator
+from app.generators.gemini import GeminiGenerationError
 
 def edit_variant(variant_id: int, text: str) -> dict:
     variant = find_variant(variant_id)
@@ -32,22 +34,50 @@ class VariantGenerationError(ValueError):
 
 def create_post_variants(post_id: int) -> list[dict]:
     post = require_post(post_id)
+    provider_name, provider = get_caption_generator()
+
+    # Templates and Gemini Free Tier are recorded at zero monetary cost.
     usage_id = reserve_generation(
-        post_id, "template", 0, load_generation_budget_micro_usd(),
+        post_id,
+        provider_name,
+        0,
+        load_generation_budget_micro_usd(),
     )
+
     try:
-        drafts = generate_variants(post["markdown"])
+        drafts = generate_variants(
+            post["markdown"],
+            generator=provider,
+        )
+    except GeminiGenerationError as error:
+        finish_generation(
+            usage_id,
+            actual_micro_usd=None if error.uncertain else 0,
+        )
+        raise
     except Exception:
         finish_generation(usage_id)
         raise
+
     finish_generation(usage_id, actual_micro_usd=0)
 
     for draft in drafts:
-        errors = validate_variant(draft["platform"], draft["text"])
-        errors.extend(validate_numeric_grounding(post["markdown"], draft["text"]))
+        errors = validate_variant(
+            draft["platform"],
+            draft["text"],
+        )
+        errors.extend(
+            validate_numeric_grounding(
+                post["markdown"],
+                draft["text"],
+            )
+        )
 
         if errors:
-            raise VariantGenerationError(draft["platform"], errors)
+            raise VariantGenerationError(
+                draft["platform"],
+                errors,
+            )
 
     return insert_variants(post_id, drafts)
 

@@ -208,3 +208,41 @@ def load_mastodon_oauth_settings() -> MastodonOAuthSettings:
         client_secret=settings["MASTODON_CLIENT_SECRET"],
         redirect_uri=redirect_uri,
     )
+
+@dataclass(frozen=True)
+class GeminiSettings:
+    api_key: str = field(repr=False)
+    model: str
+
+
+def load_gemini_settings() -> GeminiSettings:
+    values = {**dotenv_values(ENV_PATH), **os.environ}
+
+    api_key = (values.get("GEMINI_API_KEY") or "").strip()
+    model = (values.get("GEMINI_MODEL") or "").strip()
+
+    if not api_key or api_key.lower() in {
+        "your_key_here",
+        "replace_with_gemini_api_key",
+    }:
+        raise ConfigurationError("A valid GEMINI_API_KEY is required.")
+
+    if not model or any(
+        character not in
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._"
+        for character in model
+    ):
+        raise ConfigurationError("A valid GEMINI_MODEL is required.")
+
+    return GeminiSettings(api_key=api_key, model=model)
+
+def load_caption_generator_name() -> str:
+    values = {**dotenv_values(ENV_PATH), **os.environ}
+    name = (values.get("CAPTION_GENERATOR") or "template").strip()
+
+    if name not in {"template", "gemini"}:
+        raise ConfigurationError(
+            "CAPTION_GENERATOR must be template or gemini."
+        )
+
+    return name
