@@ -16,7 +16,7 @@ cd social-media-studio
 docker compose up --build -d
 ```
 
-Open [dashboard](http://127.0.0.1:8002/dashboard) or [API docs](http://127.0.0.1:8002/docs). Compose starts the worker after API readiness. Both services share `/data/studio.db` in a named volume, separate from the local checkout's database.
+Open [dashboard](http://127.0.0.1:8002/dashboard) or [API docs](http://127.0.0.1:8002/docs). API and worker share a persistent SQLite volume, separate from the local database.
 
 ```powershell
 docker compose logs --tail 60 api worker
@@ -35,7 +35,7 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m scripts.run
 ```
 
-Open [dashboard](http://127.0.0.1:8000/dashboard) or [API docs](http://127.0.0.1:8000/docs). Leave the terminal running; `Ctrl+C` stops the API and worker. The launcher restarts a failed worker with backoff while keeping the API available. Use `--port 8001` for another port.
+Open [dashboard](http://127.0.0.1:8000/dashboard) or [API docs](http://127.0.0.1:8000/docs). `Ctrl+C` stops the API and worker. Use `--port 8001` for another port.
 
 SQLite tables initialize and upgrade automatically. The default local database is `studio.db`; set `STUDIO_DB_PATH` to change it. Optional sample data:
 
@@ -45,11 +45,7 @@ SQLite tables initialize and upgrade automatically. The default local database i
 
 ## Dashboard workflow
 
-Generation supports local templates and Gemini. Platform limits and numeric presence checks apply before drafts are saved; human review is still required. Article budgets use integer micro-USD (1,000,000 = USD 1); unfinished or uncertain reservations remain counted after a restart.
-
-Open an article to view generation usage and reported input, output, and thinking tokens. Missing metadata stays unknown; totals cover reported attempts only. Attempt counts include failures; a successful attempt produces three drafts. Older drafts do not count retroactively.
-
-The paginated attempt history shows each provider/model, status, UTC timestamps, and token counts. Completed attempts may still produce captions that fail validation.
+Templates or Gemini generate three drafts from stored source text. Platform validation and numeric presence checks run before saving; human review is still required.
 
 1. Save pasted Markdown or a public URL, then **Open article**.
 2. **Generate drafts**, edit captions, and **Save changes**.
@@ -57,9 +53,9 @@ The paginated attempt history shows each provider/model, status, UTC timestamps,
 4. For Mastodon, select a connected account or the configured default. Choose a future local date/time and **Schedule** the approved variant.
 5. Keep the worker running. **Refresh** to inspect jobs, history, and publication links.
 
-The dashboard also provides pagination, status filters, system health, database-wide publishing totals, and reconciliation forms. Needs attention includes failed, ambiguous, and configuration-blocked jobs. Mock publication links display JSON; real Mastodon links open the provider post.
+The dashboard shows system health, publishing totals, reconciliation, and paginated generation/publish history. Token totals cover reported attempts only; missing metadata stays unknown. Generation counts include failed attempts, and completed requests may still fail caption validation.
 
-URL ingestion accepts static HTML, Markdown, and plain text. It validates public addresses and redirects, pins the checked IP, and applies timeouts and a 1 MiB download limit. Extracted text and the final URL are saved before generation. `POST /posts` accepts exactly one source:
+URL ingestion accepts static HTML, Markdown, and plain text, with public-address checks and a 1 MiB limit. `POST /posts` accepts exactly one source:
 
 ```json
 {"markdown": "# Article title\n\nArticle content."}
@@ -99,9 +95,9 @@ docker compose up --build -d
 Remove-Item Env:CAPTION_GENERATOR
 ```
 
-Use a Google Free Tier project. Recorded Gemini costs assume that tier; the app cannot prevent charges on a paid project. Requests have bounded input/output and no automatic retries. Definite rejections are finalized; timeouts and server failures remain uncertain. No provider or model fallback occurs.
+Use a Google Free Tier project: recorded zero costs assume that tier and cannot prevent external charges. Requests have bounded input/output, no automatic retries, and no fallback. Timeouts and server failures remain uncertain.
 
-Each article allows 10 Gemini attempts by default (configurable from 1–1000). All attempts count across models and restarts, with no timed reset. The API rejects excess requests with HTTP 429 before calling Gemini; templates remain available. The dashboard shows attempts used and remaining.
+Each article allows 10 Gemini attempts (configurable 1–1000), including failures across models and restarts. There is no timed reset; excess requests return 429 before contacting Gemini. Templates remain available. Budgets use integer micro-USD (1,000,000 = USD 1).
 
 ### Mastodon publishing
 
@@ -121,7 +117,7 @@ Replace the token placeholder in the ignored `.env`, then verify:
 .\.venv\Scripts\python.exe -m scripts.verify_mastodon
 ```
 
-Mastodon posts use followers-only (`private`) visibility. Scheduling with the real adapter publishes to the configured account when due. Set `PUBLISHER_MASTODON=mock_x` to route newly scheduled Mastodon-style variants to a mock adapter. Jobs retain their saved adapter across retries and configuration changes. Process environment variables override `.env`; Compose forwards these settings into both containers.
+Mastodon posts use followers-only visibility. Set `PUBLISHER_MASTODON=mock_x` for mock publishing. Jobs retain their selected adapter across configuration changes. Environment variables override `.env`.
 
 ### Connect Mastodon with OAuth
 
@@ -135,20 +131,17 @@ MASTODON_REDIRECT_URI=http://127.0.0.1:8002/oauth/mastodon/callback
 
 Register that exact callback URI with Mastodon. Its origin must match the dashboard used to start authorization; use port 8000 instead for the local Python dashboard.
 
-With local dependencies installed, generate and verify the encryption key without printing it:
+With local dependencies installed, generate the encryption key:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.generate_token_key
-.\.venv\Scripts\python.exe -c "from app.config import load_token_cipher; load_token_cipher(); print('Encryption configuration verified.')"
 ```
 
-The script stores `STUDIO_TOKEN_ENCRYPTION_KEY` in `.env`, preserves existing keys, and leaves other settings intact. Keep the key securely with the database backup: losing or changing it makes stored tokens unreadable. `.env.example` contains only an empty placeholder.
+The script saves `STUDIO_TOKEN_ENCRYPTION_KEY` in `.env` without replacing an existing key. Back it up with the database; losing it makes stored tokens unreadable.
 
-Rebuild Docker, open the dashboard, and click **Connect Mastodon**. After authorization, the account appears in the list. Approve a Mastodon draft and select that account when scheduling. Connected accounts require the `mastodon` adapter; **Configured default** uses the existing static token or mock adapter.
+Rebuild Docker and click **Connect Mastodon**, then select the account when scheduling an approved draft. Connected accounts require the `mastodon` adapter; **Configured default** uses a static token or mock.
 
-**Disconnect** revokes publishing authorization and removes the account from scheduling choices. Failed revocations leave the account disabled with **Retry disconnection** available. Reconnect after a completed disconnection to authorize it again. Already dispatched publications may still complete.
-
-OAuth uses S256 PKCE, ten-minute single-use state, and an HttpOnly browser-binding cookie. Tokens are encrypted with AES-256-GCM and authenticated account context; public metadata excludes credentials. Reconnecting preserves the account ID and updates its token. Each job retains its selected account ID; unavailable credentials block the job without falling back to another account.
+**Disconnect** revokes authorization. Failed revocations leave the account disabled and retryable; already dispatched posts may complete. Tokens are encrypted with AES-256-GCM; unavailable account credentials block publication without fallback. OAuth and recovery details are in [DESIGN.md](DESIGN.md).
 
 ## Workflow rules and recovery
 
@@ -160,9 +153,9 @@ OAuth uses S256 PKCE, ten-minute single-use state, and an HttpOnly browser-bindi
 
 These are application profiles. Validation applies to generation, edits, and approval; an invalid generated draft blocks the whole batch. Only approved variants can be scheduled. Scheduled text is locked, and API timestamps require a timezone and are stored in UTC.
 
-Jobs snapshot text, platform, adapter, selected account, and a stable idempotency key. Workers use transactional 60-second leases and record dispatch before contacting a provider. SQLite uses WAL, a busy timeout, and bounded lock retries. Provider attempts are capped at five; definite rejections respect persisted retry delays. Configuration failures enter `blocked_configuration` and are rechecked without consuming the provider-attempt budget.
+Jobs snapshot approved text, adapter, account, and a stable idempotency key. Durable leases, dispatch markers, and persisted retry delays support recovery. Configuration failures remain blocked and recoverable.
 
-Ambiguous Mastodon outcomes enter `needs_reconciliation` before another send. Inspect the provider, then record **Confirmed published** with its post ID and full URL, or **Confirmed not published**. Published reconciliation requires a dispatched attempt; configuration-blocked jobs accept only not-published. A not-published resolution marks the old job `reconciled`, allowing an approved variant to be scheduled again. Decisions and timestamps are recorded.
+Ambiguous Mastodon outcomes require reconciliation before another send. Inspect the provider, then record **Confirmed published** with its ID/URL or **Confirmed not published**. Configuration-blocked jobs accept only not-published. Decisions are recorded.
 
 ## Monitoring and request tracing
 
@@ -175,7 +168,7 @@ Ambiguous Mastodon outcomes enter `needs_reconciliation` before another send. In
 
 Unavailable readiness or worker checks return HTTP 503. Heartbeats indicate loop activity, not provider connectivity. Dashboard indicators update on page load and refresh.
 
-Responses passing through request middleware include `X-Request-ID`. Structured logs record the ID, method, route pattern, status, and duration without bodies, query strings, or authorization headers. The launcher and Docker disable duplicate Uvicorn access logs. Dashboard errors retain available request IDs. Shared JSON requests time out after 30 seconds, with shorter limits for monitoring panels. Check saved state before retrying a timed-out action; the client does not automatically retry it.
+Responses include `X-Request-ID`; structured logs exclude bodies, queries, and credentials. Dashboard requests time out after 30 seconds or less. Check saved state before retrying a timed-out action.
 
 Verify Docker response-to-log correlation and dummy-credential exclusion:
 
@@ -185,29 +178,21 @@ Verify Docker response-to-log correlation and dummy-credential exclusion:
 
 ## API reference
 
-See `/docs` for schemas and filters. Missing records return `404`, invalid input `422`, and workflow conflicts `409`.
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST / GET | `/posts` | Save an article / list previews |
-| GET | `/posts/{post_id}` | Retrieve stored source |
-| POST / GET | `/posts/{post_id}/variants` | Generate / list drafts |
-| PATCH | `/variants/{variant_id}` | Edit caption |
-| POST | `/variants/{variant_id}/approve` | Approve draft |
-| POST | `/variants/{variant_id}/reject` | Reject draft |
-| POST | `/variants/{variant_id}/schedule` | Schedule approved text with optional `account_id` |
-| GET | `/accounts` | List public connected-account metadata |
-| GET | `/posts/{post_id}/generation-usage` | Show generation costs, reservations, remaining budget, and token totals |
-| GET | `/posts/{post_id}/generation-history` | List generation attempts with limit/offset pagination |
-| POST | `/accounts/{account_id}/disconnect` | Revoke authorization from the configured dashboard origin |
-| POST | `/oauth/mastodon/start` | Start same-origin OAuth authorization |
-| GET | `/oauth/mastodon/callback` | Verify authorization and save encrypted credentials |
-| GET | `/publish-jobs` | Filter and paginate jobs |
-| GET | `/publish-history` | Filter and paginate attempts |
-| GET | `/mock-publications/{publication_id}` | Inspect mock publication |
-| POST | `/publish-jobs/{job_id}/reconcile` | Record verified provider outcome |
+See [API docs](http://127.0.0.1:8002/docs) for ingestion, review, scheduling, OAuth, usage, and reconciliation endpoints. Missing records return 404, invalid input 422, workflow conflicts 409, and exhausted AI attempts 429.
 
 ## Tests and architecture
+
+```mermaid
+flowchart LR
+    UI[Dashboard or API client] --> API[FastAPI services]
+    API --> Gen[Templates or Gemini]
+    Gen --> Review[Validation and human approval]
+    Review --> DB[(SQLite)]
+    API <--> DB
+    DB --> Worker[Durable worker]
+    Worker --> Targets[Mock X / Mock LinkedIn / Mastodon]
+    Worker -->|Attempts and results| DB
+```
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
@@ -217,4 +202,4 @@ Latest local result: **263 tests passed**, using temporary databases and simulat
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 
-Routes handle HTTP, services enforce workflow rules, repositories access SQLite, and adapters handle caption generation or publication. See [DESIGN.md](DESIGN.md) and [BUILDLOG.md](BUILDLOG.md).
+See [DESIGN.md](DESIGN.md) for layer boundaries and recovery rules, and [BUILDLOG.md](BUILDLOG.md) for verification history.
