@@ -824,6 +824,14 @@ async function loadGenerationUsage(postId) {
             ` · Thinking tokens: ${displayTokens(tokens.thinking_tokens)}` +
             ` · Token reports: ${tokens.reported_generations}` +
             ` · Gemini attempts without metadata: ${tokens.missing_generations}`;
+        const attempts = usage.ai_attempts;
+        panel.textContent +=
+            ` · AI attempts: ${attempts.used}/${attempts.limit}` +
+            ` · AI attempts remaining: ${attempts.remaining}`;
+
+        if (attempts.remaining === 0) {
+            panel.textContent += " · AI attempt limit reached for this article.";
+        }
     } catch (error) {
         if (selectedArticleId !== postId) return;
         panel.className = "error";

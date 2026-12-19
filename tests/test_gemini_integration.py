@@ -208,3 +208,24 @@ class GeminiIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list_variants(self.post_id), [])
         self.assertEqual(self.usage()[0][1:], ("uncertain", None))
         self.assertEqual(len(self.requests), 1)
+
+    async def test_attempt_limit_blocks_request_before_provider_call(self):
+        def respond(request):
+            return httpx.Response(
+                200,
+                json=response_body(CAPTIONS),
+            )
+
+        with patch(
+            "app.services.variants.load_generation_max_ai_attempts",
+            return_value=1,
+        ):
+            first = await self.generate(respond)
+            second = await self.generate(respond)
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 429)
+        self.assertIn("attempt limit reached", second.text)
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(len(self.usage()), 1)
+        self.assertEqual(len(list_variants(self.post_id)), 3)

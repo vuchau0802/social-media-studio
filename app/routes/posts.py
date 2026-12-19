@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Path, Query
 from fastapi.responses import JSONResponse
-from app.config import load_generation_budget_micro_usd
+from app.config import load_generation_budget_micro_usd, load_generation_max_ai_attempts
 from app.publishers.errors import ConfigurationError
 from app.repositories.generation_usage import generation_summary, list_generation_usage
 from app.services.posts import create_post_from_url, create_stored_post, require_post
@@ -42,14 +42,19 @@ def get_generation_usage(post_id: int = Path(gt=0)):
     require_post(post_id)
     try:
         budget = load_generation_budget_micro_usd()
+        attempt_limit = load_generation_max_ai_attempts()
     except ConfigurationError:
         raise HTTPException(
             status_code=503,
-            detail="Generation budget configuration is unavailable.",
+            detail="Generation usage configuration is unavailable.",
             headers={"Cache-Control": "no-store"},
         ) from None
     return JSONResponse(
-        content=generation_summary(post_id, budget),
+        content=generation_summary(
+            post_id,
+            budget,
+            max_ai_attempts=attempt_limit,
+        ),
         headers={"Cache-Control": "no-store"},
     )
 

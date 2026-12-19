@@ -2,7 +2,7 @@ from app.profiles import validate_variant
 from app.repositories.variants import find_variant, insert_variants, list_variants, update_variant_text
 from app.generator import generate_variants
 from app.generators.grounding import validate_numeric_grounding
-from app.config import load_generation_budget_micro_usd
+from app.config import load_generation_budget_micro_usd, load_generation_max_ai_attempts
 from app.repositories.generation_usage import reserve_generation, finish_generation
 from app.services.posts import require_post
 from app.generators.registry import get_caption_generator
@@ -55,6 +55,7 @@ def create_post_variants(post_id: int) -> list[dict]:
         provider_name,
         0,
         load_generation_budget_micro_usd(),
+        max_ai_attempts=load_generation_max_ai_attempts(),
     )
 
     try:

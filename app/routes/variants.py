@@ -5,6 +5,9 @@ from app.services.scheduling import schedule_variant
 from app.services.variants import VariantGenerationError, create_post_variants, edit_variant, get_post_variants
 from app.generators.gemini import GeminiGenerationError
 from app.publishers.errors import ConfigurationError
+from app.repositories.generation_usage import (
+    GenerationAttemptLimitExceeded,
+)
 
 router = APIRouter(tags=["variants"])
 
@@ -12,6 +15,11 @@ router = APIRouter(tags=["variants"])
 def create_variants(post_id: int):
     try:
         return create_post_variants(post_id)
+    except GenerationAttemptLimitExceeded as error:
+        raise HTTPException(
+            status_code=429,
+            detail=str(error),
+        ) from None
     except ConfigurationError:
         raise HTTPException(
             status_code=503,

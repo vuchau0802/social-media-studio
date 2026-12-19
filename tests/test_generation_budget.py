@@ -9,6 +9,7 @@ from app import database
 from app.config import load_generation_budget_micro_usd
 from app.publishers.errors import ConfigurationError
 from app.repositories.generation_usage import (
+    GenerationAttemptLimitExceeded,
     GenerationBudgetExceeded, finish_generation, reserve_generation,
 )
 from app.repositories.posts import insert_post
@@ -33,6 +34,59 @@ class GenerationBudgetTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(reserve, range(2)))
         self.assertEqual(sum(result is not None for result in results), 1)
+
+    def test_ai_attempt_limit_counts_failures_and_model_changes(self):
+        first = reserve_generation(
+            self.post_id, "gemini:model-a", 0, 0, max_ai_attempts=2,
+        )
+        finish_generation(first)
+        reserve_generation(
+            self.post_id, "gemini:model-b", 0, 0, max_ai_attempts=2,
+        )
+        with self.assertRaises(GenerationAttemptLimitExceeded):
+            reserve_generation(
+                self.post_id, "gemini:model-c", 0, 0, max_ai_attempts=2,
+            )
+
+    def test_ai_limit_does_not_block_templates_or_other_articles(self):
+        reserve_generation(
+            self.post_id, "gemini:test", 0, 0, max_ai_attempts=1,
+        )
+        self.assertIsInstance(
+            reserve_generation(
+                self.post_id, "template", 0, 0, max_ai_attempts=1,
+            ),
+            int,
+        )
+        other = insert_post("Another article.")
+        self.assertIsInstance(
+            reserve_generation(
+                other, "gemini:test", 0, 0, max_ai_attempts=1,
+            ),
+            int,
+        )
+
+    def test_concurrent_ai_requests_cannot_exceed_attempt_limit(self):
+        def reserve(_):
+            try:
+                return reserve_generation(
+                    self.post_id, "gemini:test", 0, 0, max_ai_attempts=1,
+                )
+            except GenerationAttemptLimitExceeded:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(reserve, range(2)))
+        self.assertEqual(sum(result is not None for result in results), 1)
+
+    def test_invalid_ai_attempt_limits_are_rejected(self):
+        for limit in (0, -1, True, 1.5, 1001):
+            with self.subTest(limit=limit):
+                with self.assertRaises(ValueError):
+                    reserve_generation(
+                        self.post_id, "gemini:test", 0, 0,
+                        max_ai_attempts=limit,
+                    )
 
     def test_actual_charge_releases_unused_reservation(self):
         usage_id = reserve_generation(self.post_id, "fake", 80, 100)

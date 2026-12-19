@@ -88,6 +88,7 @@ CAPTION_GENERATOR=template
 GEMINI_API_KEY=your_private_key
 GEMINI_MODEL=gemini-3.5-flash-lite
 GENERATION_BUDGET_MICRO_USD=0
+GENERATION_MAX_AI_ATTEMPTS_PER_ARTICLE=10
 ```
 
 Templates remain the default. To enable Gemini in Docker while local tests use templates:
@@ -99,6 +100,8 @@ Remove-Item Env:CAPTION_GENERATOR
 ```
 
 Use a Google Free Tier project. Recorded Gemini costs assume that tier; the app cannot prevent charges on a paid project. Requests have bounded input/output and no automatic retries. Definite rejections are finalized; timeouts and server failures remain uncertain. No provider or model fallback occurs.
+
+Each article allows 10 Gemini attempts by default (configurable from 1–1000). All attempts count across models and restarts, with no timed reset. The API rejects excess requests with HTTP 429 before calling Gemini; templates remain available. The dashboard shows attempts used and remaining.
 
 ### Mastodon publishing
 
@@ -210,7 +213,7 @@ See `/docs` for schemas and filters. Missing records return `404`, invalid input
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **252 tests passed**, using temporary databases and simulated providers. Live Gemini generation reported 229 input, 172 output, and 0 thinking tokens. Dashboard history displayed the completed attempt and two earlier uncertain attempts.
+Latest local result: **263 tests passed**, using temporary databases and simulated providers. Live Gemini reported 229 input, 172 output, and 0 thinking tokens. The dashboard verified history and 3/10 AI attempts used, with 7 remaining.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

@@ -246,3 +246,23 @@ def load_caption_generator_name() -> str:
         )
 
     return name
+
+def load_generation_max_ai_attempts() -> int:
+    values = {**dotenv_values(ENV_PATH), **os.environ}
+    raw = (
+        values.get("GENERATION_MAX_AI_ATTEMPTS_PER_ARTICLE")
+        or "10"
+    ).strip()
+
+    if (
+        not raw.isascii()
+        or not raw.isdigit()
+        or len(raw) > 4
+        or not 1 <= int(raw) <= 1000
+    ):
+        raise ConfigurationError(
+            "GENERATION_MAX_AI_ATTEMPTS_PER_ARTICLE "
+            "must be an integer from 1 to 1000."
+        )
+
+    return int(raw)

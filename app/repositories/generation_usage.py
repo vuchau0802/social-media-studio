@@ -5,8 +5,22 @@ class GenerationBudgetExceeded(ValueError):
     pass
 
 
-def generation_summary(post_id: int, budget_micro_usd: int) -> dict:
+class GenerationAttemptLimitExceeded(ValueError):
+    pass
+
+
+def generation_summary(
+    post_id: int,
+    budget_micro_usd: int,
+    *,
+    max_ai_attempts: int = 10,
+) -> dict:
     _amount(budget_micro_usd)
+    if (
+        type(max_ai_attempts) is not int
+        or not 1 <= max_ai_attempts <= 1000
+    ):
+        raise ValueError("AI attempt limit must be an integer from 1 to 1000.")
 
     with connect_db() as connection:
         row = connection.execute(
@@ -26,7 +40,8 @@ def generation_summary(post_id: int, budget_micro_usd: int) -> dict:
                    COALESCE(SUM(
                        provider LIKE 'gemini:%'
                        AND input_tokens IS NULL
-                   ), 0)
+                   ), 0),
+                   COALESCE(SUM(provider GLOB 'gemini:*'), 0)
             FROM generation_usage
             WHERE post_id = ?
             """,
@@ -36,7 +51,7 @@ def generation_summary(post_id: int, budget_micro_usd: int) -> dict:
     (
         count, spent, reserved, pending, uncertain,
         input_tokens, output_tokens, thinking_tokens,
-        reported, missing,
+        reported, missing, ai_used,
     ) = row
 
     return {
@@ -51,6 +66,11 @@ def generation_summary(post_id: int, budget_micro_usd: int) -> dict:
         "generation_count": count,
         "pending_count": pending,
         "uncertain_count": uncertain,
+        "ai_attempts": {
+            "used": ai_used,
+            "limit": max_ai_attempts,
+            "remaining": max(0, max_ai_attempts - ai_used),
+        },
         "token_usage": {
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
@@ -67,11 +87,21 @@ def _amount(value: int) -> None:
 
 
 def reserve_generation(
-    post_id: int, provider: str, maximum_micro_usd: int, budget_micro_usd: int,
+    post_id: int,
+    provider: str,
+    maximum_micro_usd: int,
+    budget_micro_usd: int,
+    *,
+    max_ai_attempts: int = 10,
 ) -> int:
     """Reserve a trusted provider's maximum cost before any external request."""
     _amount(maximum_micro_usd)
     _amount(budget_micro_usd)
+    if (
+        type(max_ai_attempts) is not int
+        or not 1 <= max_ai_attempts <= 1000
+    ):
+        raise ValueError("AI attempt limit must be an integer from 1 to 1000.")
     if not provider.strip():
         raise ValueError("Provider is required.")
     with connect_db() as connection:
@@ -79,6 +109,21 @@ def reserve_generation(
             begin_immediate(connection)
             if connection.execute("SELECT id FROM posts WHERE id = ?", (post_id,)).fetchone() is None:
                 raise LookupError("Post not found.")
+            if provider.startswith("gemini:"):
+                attempts = connection.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM generation_usage
+                    WHERE post_id = ?
+                      AND provider GLOB 'gemini:*'
+                    """,
+                    (post_id,),
+                ).fetchone()[0]
+
+                if attempts >= max_ai_attempts:
+                    raise GenerationAttemptLimitExceeded(
+                        "AI generation attempt limit reached for this article."
+                    )
             used = connection.execute(
                 """SELECT COALESCE(SUM(COALESCE(charged_micro_usd, reserved_micro_usd)), 0)
                    FROM generation_usage WHERE post_id = ?""", (post_id,),

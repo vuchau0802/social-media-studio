@@ -23,6 +23,12 @@ class GenerationUsageHTTPTests(unittest.IsolatedAsyncioTestCase):
         config = patch("app.routes.posts.load_generation_budget_micro_usd", return_value=100)
         self.budget = config.start()
         self.addCleanup(config.stop)
+        limit_patch = patch(
+            "app.routes.posts.load_generation_max_ai_attempts",
+            return_value=10,
+        )
+        self.attempt_limit = limit_patch.start()
+        self.addCleanup(limit_patch.stop)
 
     async def asyncSetUp(self):
         self.client = httpx.AsyncClient(
@@ -42,6 +48,11 @@ class GenerationUsageHTTPTests(unittest.IsolatedAsyncioTestCase):
             "post_id": self.post_id, "currency": "USD", "budget_micro_usd": 100,
             "spent_micro_usd": 0, "reserved_micro_usd": 0, "remaining_micro_usd": 100,
             "generation_count": 0, "pending_count": 0, "uncertain_count": 0,
+            "ai_attempts": {
+                "used": 0,
+                "limit": 10,
+                "remaining": 10,
+            },
             "token_usage": {
                 "input_tokens": None,
                 "output_tokens": None,
@@ -87,6 +98,36 @@ class GenerationUsageHTTPTests(unittest.IsolatedAsyncioTestCase):
         response = await self.usage()
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("private-configuration-value", response.text)
+
+    async def test_ai_counter_includes_all_states_and_models(self):
+        completed = reserve_generation(
+            self.post_id, "gemini:model-a", 0, 100
+        )
+        finish_generation(completed, actual_micro_usd=0)
+        uncertain = reserve_generation(
+            self.post_id, "gemini:model-b", 0, 100
+        )
+        finish_generation(uncertain)
+        reserve_generation(self.post_id, "gemini:model-c", 0, 100)
+        reserve_generation(self.post_id, "template", 0, 100)
+        other = insert_post("Another article.")
+        reserve_generation(other, "gemini:model-a", 0, 100)
+
+        result = (await self.usage()).json()["ai_attempts"]
+        self.assertEqual(result, {"used": 3, "limit": 10, "remaining": 7})
+
+    async def test_lowered_limit_never_reports_negative_remaining(self):
+        for _ in range(3):
+            reserve_generation(self.post_id, "gemini:test", 0, 100)
+        self.attempt_limit.return_value = 2
+        result = (await self.usage()).json()["ai_attempts"]
+        self.assertEqual(result, {"used": 3, "limit": 2, "remaining": 0})
+
+    async def test_invalid_attempt_configuration_has_safe_error(self):
+        self.attempt_limit.side_effect = ConfigurationError("private-config-details")
+        response = await self.usage()
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("private-config-details", response.text)
 
     async def test_reported_tokens_are_summed_and_missing_are_counted(self):
         for tokens in ((120, 80, 30), (100, 50, 0)):

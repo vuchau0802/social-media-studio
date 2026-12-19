@@ -26,6 +26,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 17 — Gemini | Added Gemini configuration, bounded requests, safe errors, and usage tracking. Live `gemini-3.5-flash-lite` generation saved three drafts. Improved rejection/timeout tracking; 236 tests passed. |
 | December 18 — tokens | Persisted input/output/thinking tokens and added API totals and dashboard display; 248 tests passed. Article #3 saved three drafts with 229 input, 172 output, and 0 thinking tokens. Two earlier failed attempts retained unknown metadata. |
 | December 18 — history | Added a paginated generation-history API and dashboard panel; 252 tests passed. Article #3 showed one completed attempt with token counts and two uncertain attempts with unknown metadata. |
+| December 19 — attempt limit | Added a configurable per-article Gemini cap, transactional enforcement, HTTP 429 responses, and dashboard counters; 263 tests passed. Article #3 showed 3/10 attempts used and 7 remaining. |
 
 ## Important corrections
 
@@ -48,6 +49,6 @@ Codex helped design the architecture, supplied code and commands that I applied 
 
 ## Verification summary
 
-Latest local run: **252 tests passed** with temporary databases and simulated providers. Token totals and attempt history were verified in the dashboard. Token tracking passed all three CI checks; generation-history changes await CI. Other manual checks covered OAuth, publication, disconnection, recovery, Docker persistence, and request tracing.
+Latest local run: **263 tests passed** with temporary databases and simulated providers. Token totals, history, and attempt counters were verified in the dashboard. Generation history passed all three CI checks; attempt-limit changes await CI. Other manual checks covered OAuth, publication, disconnection, recovery, Docker persistence, and request tracing.
 
 Live publishing verification: Docker job 3 used encrypted Account #1 on December 15, 2026, at 12:30 PM Central. Mastodon identified Social Media Studio OAuth with Followers visibility. [Verified post](https://techhub.social/@chautrongvu/117791745728305699).
