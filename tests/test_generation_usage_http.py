@@ -6,7 +6,7 @@ from unittest.mock import patch
 import httpx
 
 from app import database
-from app.main import app
+from auth_support import app, TEST_AUTH
 from app.publishers.errors import ConfigurationError
 from app.repositories.generation_usage import finish_generation, reserve_generation
 from app.repositories.posts import insert_post
@@ -32,6 +32,7 @@ class GenerationUsageHTTPTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.client = httpx.AsyncClient(
+            auth=TEST_AUTH,
             transport=httpx.ASGITransport(app=app), base_url="http://testserver",
         )
         self.addAsyncCleanup(self.client.aclose)

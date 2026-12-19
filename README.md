@@ -13,6 +13,12 @@ With Docker Desktop's Linux engine running:
 ```powershell
 git clone https://github.com/vuchau0802/social-media-studio.git
 cd social-media-studio
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+Set `STUDIO_OPERATOR_USERNAME` and a unique 12–256 character `STUDIO_OPERATOR_PASSWORD` in `.env`, then start:
+
+```powershell
 docker compose up --build -d
 ```
 
@@ -32,6 +38,7 @@ From the repository root, using Windows PowerShell:
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m scripts.configure_operator
 .\.venv\Scripts\python.exe -m scripts.run
 ```
 
@@ -45,7 +52,7 @@ SQLite tables initialize and upgrade automatically. The default local database i
 
 ## Dashboard workflow
 
-Templates or Gemini generate three drafts from stored source text. Platform validation and numeric presence checks run before saving; human review is still required.
+Templates or Gemini generate three drafts from stored source text. Platform validation and numeric grounding apply to generation, edits, and approval; human review is still required.
 
 1. Save pasted Markdown or a public URL, then **Open article**.
 2. **Generate drafts**, edit captions, and **Save changes**.
@@ -68,6 +75,8 @@ Or:
 ```
 
 ## Configuration
+
+HTTP Basic protects the dashboard, docs, OAuth, and application endpoints; only read-only health checks are public. Missing configuration denies access, and cross-origin browser writes are blocked. Run `python -m scripts.configure_operator` to set a username and 12–256 character password, then recreate Docker containers. This is single-operator access with browser-managed credential caching; use HTTPS beyond localhost.
 
 Create `.env` without overwriting an existing file:
 
@@ -155,7 +164,7 @@ These are application profiles. Validation applies to generation, edits, and app
 
 Jobs snapshot approved text, adapter, account, and a stable idempotency key. Durable leases, dispatch markers, and persisted retry delays support recovery. Configuration failures remain blocked and recoverable.
 
-Ambiguous Mastodon outcomes require reconciliation before another send. Inspect the provider, then record **Confirmed published** with its ID/URL or **Confirmed not published**. Configuration-blocked jobs accept only not-published. Decisions are recorded.
+Ambiguous Mastodon outcomes remain blocked. After any recorded Mastodon dispatch, **Confirmed not published** is refused to prevent a new send with a fresh key. Verify an existing publication before recording **Confirmed published** with its ID/URL. Jobs never dispatched and mock jobs retain negative reconciliation; historical unsafe negative resolutions cannot authorize rescheduling.
 
 ## Monitoring and request tracing
 
@@ -198,7 +207,7 @@ flowchart LR
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **263 tests passed**, using temporary databases and simulated providers. Live Gemini reported 229 input, 172 output, and 0 thinking tokens. The dashboard verified history and 3/10 AI attempts used, with 7 remaining.
+Latest local result: **296 tests passed**, covering authentication, edit/approval grounding, reconciliation guards, and existing workflows. Browser login was verified after rebuilding Docker. Live Gemini token reporting and Mastodon publication were verified earlier.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

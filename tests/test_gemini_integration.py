@@ -9,7 +9,7 @@ import httpx
 from app import database
 from app.config import GeminiSettings
 from app.generators.gemini import GeminiCaptionGenerator
-from app.main import app
+from auth_support import app, TEST_AUTH
 from app.publishers.errors import ConfigurationError
 from app.repositories.posts import insert_post
 from app.repositories.variants import list_variants
@@ -53,6 +53,7 @@ class GeminiIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.client = httpx.AsyncClient(
+            auth=TEST_AUTH,
             transport=httpx.ASGITransport(app=app),
             base_url="http://testserver",
         )

@@ -27,6 +27,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 18 — tokens | Persisted input/output/thinking tokens and added API totals and dashboard display; 248 tests passed. Article #3 saved three drafts with 229 input, 172 output, and 0 thinking tokens. Two earlier failed attempts retained unknown metadata. |
 | December 18 — history | Added a paginated generation-history API and dashboard panel; 252 tests passed. Article #3 showed one completed attempt with token counts and two uncertain attempts with unknown metadata. |
 | December 19 — attempt limit | Added a configurable per-article Gemini cap, transactional enforcement, HTTP 429 responses, and dashboard counters; 263 tests passed. Article #3 showed 3/10 attempts used and 7 remaining. |
+| December 19 — hardening | Enforced numeric grounding on edits/approval, blocked unsafe negative Mastodon reconciliation and rescheduling, and added single-operator HTTP Basic with cross-origin write protection. Browser login verified; 296 tests passed. |
 
 ## Important corrections
 
@@ -37,6 +38,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 - A nested test method was not discovered. Fixing indentation restored the expected test count.
 - An older cached dashboard script left overview totals blank. Versioned asset URLs and a rebuild/reload loaded the updated script.
 - Gemini listed `gemini-2.5-flash-lite` but rejected new-user requests with 404. Switching to `gemini-3.5-flash-lite` resolved it. Earlier uncertain records were preserved.
+- Authentication stayed unavailable until valid credentials were saved and the image rebuilt. The password minimum was changed to 12 characters at my request; tests cover the boundaries.
 
 ## Design and security decisions
 
@@ -49,6 +51,6 @@ Codex helped design the architecture, supplied code and commands that I applied 
 
 ## Verification summary
 
-Latest local run: **263 tests passed** with temporary databases and simulated providers. Token totals, history, and attempt counters were verified in the dashboard. Generation history passed all three CI checks; attempt-limit changes await CI. Other manual checks covered OAuth, publication, disconnection, recovery, Docker persistence, and request tracing.
+Latest local run: **296 tests passed** with temporary databases and simulated providers. Operator login was verified in Docker. The attempt-limit commit passed all three CI checks; these hardening changes await CI. Earlier manual checks covered Gemini usage, OAuth, publication, disconnection, recovery, Docker persistence, and tracing.
 
 Live publishing verification: Docker job 3 used encrypted Account #1 on December 15, 2026, at 12:30 PM Central. Mastodon identified Social Media Studio OAuth with Followers visibility. [Verified post](https://techhub.social/@chautrongvu/117791745728305699).

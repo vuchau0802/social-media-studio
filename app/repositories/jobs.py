@@ -5,6 +5,24 @@ from uuid import uuid4
 from app.database import begin_immediate, connect_db
 from app.config import resolve_publisher
 
+
+def _has_mastodon_dispatch(connection, job_id: int) -> bool:
+    return connection.execute(
+        """
+        SELECT 1 FROM publish_jobs AS jobs
+        LEFT JOIN job_publishers AS publishers ON publishers.job_id = jobs.id
+        WHERE jobs.id = ?
+          AND COALESCE(publishers.adapter, jobs.platform) = 'mastodon'
+          AND EXISTS (
+              SELECT 1 FROM publish_attempts AS attempts
+              WHERE attempts.job_id = jobs.id
+                AND attempts.dispatch_started_at IS NOT NULL
+          )
+        """,
+        (job_id,),
+    ).fetchone() is not None
+
+
 def insert_job(
     variant_id: int,
     scheduled_at: str,
@@ -32,6 +50,18 @@ def insert_job(
 
             if variant["status"] != "approved":
                 raise RuntimeError("Only approved variants can be scheduled.")
+
+            # Protect records reconciled through the old unchecked negative path.
+            legacy_jobs = connection.execute(
+                """SELECT id FROM publish_jobs
+                   WHERE variant_id = ? AND status = 'reconciled'""",
+                (variant_id,),
+            ).fetchall()
+            if any(_has_mastodon_dispatch(connection, row["id"]) for row in legacy_jobs):
+                raise RuntimeError(
+                    "An earlier Mastodon job was dispatched. Its negative reconciliation "
+                    "cannot authorize a new scheduled send."
+                )
 
             unresolved = connection.execute(
                 """
@@ -155,6 +185,19 @@ def reconcile_job(
             ).fetchone()
             if job is None:
                 raise LookupError("Publish job not found.")
+
+            if resolution == "not_published":
+                if _has_mastodon_dispatch(connection, job_id):
+                    raise RuntimeError(
+                        "A dispatched Mastodon job cannot be reconciled as not_published. "
+                        "Keep it blocked until its provider outcome can be verified; "
+                        "a new send could duplicate the original publication."
+                    )
+                if connection.execute(
+                    "SELECT 1 FROM publish_attempts WHERE job_id = ? AND outcome = 'success'",
+                    (job_id,),
+                ).fetchone() is not None:
+                    raise RuntimeError("A job with a successful attempt cannot be marked not_published.")
 
             previous = connection.execute(
                 "SELECT * FROM job_reconciliations WHERE job_id = ?", (job_id,),

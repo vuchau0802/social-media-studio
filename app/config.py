@@ -11,6 +11,31 @@ from app.security.token_cipher import TokenCipher
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
+@dataclass(frozen=True)
+class OperatorSettings:
+    username: str
+    password: str = field(repr=False)
+
+    def __post_init__(self):
+        if (
+            not 1 <= len(self.username) <= 64
+            or ":" in self.username
+            or any(ord(character) < 32 or ord(character) == 127 for character in self.username)
+            or not self.username.strip()
+            or not 12 <= len(self.password) <= 256
+            or any(ord(character) < 32 or ord(character) == 127 for character in self.password)
+        ):
+            raise ConfigurationError("Valid operator credentials are required (password: 12–256 characters).")
+
+
+def load_operator_settings() -> OperatorSettings:
+    values = {**dotenv_values(ENV_PATH, interpolate=False), **os.environ}
+    return OperatorSettings(
+        username=(values.get("STUDIO_OPERATOR_USERNAME") or "").strip(),
+        password=values.get("STUDIO_OPERATOR_PASSWORD") or "",
+    )
+
+
 def load_generation_budget_micro_usd() -> int:
     values = {**dotenv_values(ENV_PATH), **os.environ}
     raw = (values.get("GENERATION_BUDGET_MICRO_USD") or "0").strip()

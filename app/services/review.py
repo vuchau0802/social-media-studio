@@ -1,5 +1,7 @@
 from app.profiles import validate_variant
 from app.repositories.variants import change_draft_status, find_variant
+from app.generators.grounding import validate_numeric_grounding
+from app.services.posts import require_post
 
 
 def review_variant(variant_id: int, decision: str) -> dict:
@@ -16,6 +18,8 @@ def review_variant(variant_id: int, decision: str) -> dict:
 
     if decision == "approved":
         errors = validate_variant(variant["platform"], variant["text"])
+        post = require_post(variant["post_id"])
+        errors.extend(validate_numeric_grounding(post["markdown"], variant["text"]))
         if errors:
             raise ValueError(" ".join(errors))
 

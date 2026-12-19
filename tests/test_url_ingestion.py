@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import httpx
 
 from app import database
-from app.main import app
+from auth_support import app, TEST_AUTH
 from app.services.url_ingestion import MAX_SOURCE_BYTES
 
 PUBLIC_IP = "93.184.216.34"
@@ -40,6 +40,7 @@ class URLIngestionTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.client = httpx.AsyncClient(
+            auth=TEST_AUTH,
             transport=httpx.ASGITransport(app=app), base_url="http://testserver",
         )
         self.addAsyncCleanup(self.client.aclose)

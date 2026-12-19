@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app import database
 from app.config import MastodonOAuthSettings
-from app.main import app
+from auth_support import app, TEST_AUTH
 from app.publishers.errors import ConfigurationError
 from app.repositories.accounts import find_account, save_account
 from app.security.token_cipher import TokenCipher
@@ -72,6 +72,7 @@ class AccountDisconnectTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.client = httpx.AsyncClient(
+            auth=TEST_AUTH,
             transport=httpx.ASGITransport(app=app),
             base_url="http://127.0.0.1:8002",
         )

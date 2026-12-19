@@ -16,7 +16,7 @@ from uuid import UUID
 
 from app import database
 from app.config import load_mastodon_settings
-from app.main import app
+from auth_support import app, TEST_AUTH
 from app.publishers.base import PublishResult
 from app.publishers.errors import (
     AmbiguousPublishError, ConfigurationError, PublishError,
@@ -384,6 +384,7 @@ class ReviewRegressionTests(DatabaseFixture, unittest.TestCase):
 class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.client = httpx.AsyncClient(
+            auth=TEST_AUTH,
             transport=httpx.ASGITransport(app=app), base_url="http://testserver",
         )
         self.addAsyncCleanup(self.client.aclose)

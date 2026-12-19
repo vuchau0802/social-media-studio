@@ -25,6 +25,8 @@ Turn stored Markdown or a public article URL into platform drafts. A person revi
 - `/publish-jobs`, `/publish-history`, `/publish-summary`: operations and reconciliation. `/health`, `/ready`, `/worker-health`: monitoring. Exact routes are listed in README and `/docs`.
 
 ## Reliability and security
+Single-operator HTTP Basic authentication protects application routes, docs, and static assets. Missing configuration fails closed; only read-only health checks are public. Browser writes require the same origin. Credentials come from ignored `.env` or environment variables; public deployments require HTTPS.
+
 SQLite uses WAL, bounded lock retries, and transactional leases. Workers record dispatch before provider calls, reuse stable keys, and respect persisted retry delays. Ambiguous Mastodon outcomes require reconciliation before another send; unavailable configuration blocks the job. Shutdown is cooperative, and the local launcher supervises workers.
 
 OAuth uses single-use state, browser binding, and S256 PKCE. Account tokens use AES-256-GCM with random nonces and account-bound context. Disconnect disables new dispatch before remote revocation; failures remain retryable. Logs omit credentials and request content. Secrets stay in ignored `.env`; examples contain no keys.

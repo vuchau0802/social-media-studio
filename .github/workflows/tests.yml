@@ -46,6 +46,8 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: social-studio-ci
       PUBLISHER_MASTODON: mock_x
+      STUDIO_OPERATOR_USERNAME: ci-operator
+      STUDIO_OPERATOR_PASSWORD: dummy-ci-operator-password-for-isolated-tests-only
 
     steps:
       - name: Check out repository
@@ -68,7 +70,7 @@ jobs:
 
       - name: Check dashboard HTTP response
         run: |
-          docker compose exec -T api python -c "import urllib.request; response = urllib.request.urlopen('http://127.0.0.1:8000/dashboard', timeout=5); assert response.status == 200; print('Dashboard returned HTTP 200')"
+          docker compose exec -T api python -m scripts.verify_dashboard
 
       - name: Verify request tracing and access-log privacy
         run: python3 -m scripts.verify_request_tracing

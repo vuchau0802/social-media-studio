@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import httpx
 
 from app import database
-from app.main import app
+from auth_support import app, TEST_AUTH
 from app.repositories.generation_usage import (
     finish_generation,
     reserve_generation,
@@ -25,6 +25,7 @@ class GenerationHistoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.client = httpx.AsyncClient(
+            auth=TEST_AUTH,
             transport=httpx.ASGITransport(app=app),
             base_url="http://testserver",
         )

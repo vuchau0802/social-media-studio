@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app import database
 from app.config import MastodonOAuthSettings
-from app.main import app
+from auth_support import app, TEST_AUTH
 from app.publishers.errors import ConfigurationError
 from app.repositories.oauth_flows import consume_oauth_flow
 from app.routes.oauth import OAUTH_COOKIE
@@ -55,6 +55,7 @@ class OAuthRouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.client = httpx.AsyncClient(
+            auth=TEST_AUTH,
             transport=httpx.ASGITransport(app=app),
             base_url="http://127.0.0.1:8002",
             follow_redirects=False,
@@ -118,6 +119,7 @@ class OAuthRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(count, 0)
 
     async def test_https_callback_uses_secure_cookie(self):
+        self.client.base_url = "https://studio.example"
         self.settings_loader.return_value = replace(
             self.settings,
             redirect_uri="https://studio.example/oauth/mastodon/callback",

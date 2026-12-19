@@ -1104,6 +1104,14 @@ function addReconciliationForm(card, job) {
         submit,
     );
     form.append(fields, feedback);
+    if (job.adapter === "mastodon") {
+        fields.append(element(
+            "p",
+            "Mastodon jobs with a recorded dispatch cannot be marked not published. " +
+            "Check the provider; keep an uncertain outcome blocked.",
+            "meta",
+        ));
+    }
     card.append(form);
 
     let saving = false;

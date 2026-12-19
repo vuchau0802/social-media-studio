@@ -18,6 +18,8 @@ def edit_variant(variant_id: int, text: str) -> dict:
         raise RuntimeError("This variant cannot be edited.")
 
     errors = validate_variant(variant["platform"], text)
+    post = require_post(variant["post_id"])
+    errors.extend(validate_numeric_grounding(post["markdown"], text))
     if errors:
         raise ValueError(" ".join(errors))
 
