@@ -27,11 +27,16 @@ def list_publish_history(
             SELECT attempts.id, attempts.job_id, attempts.started_at,
                    attempts.finished_at, attempts.outcome, attempts.provider_post_id,
                    attempts.url, attempts.error, attempts.failure_kind,
+                   attempts.original_error, attempts.original_failure_kind,
+                   attempts.original_publication_excluded,
                    jobs.variant_id, jobs.platform, jobs.scheduled_at,
                    jobs.account_id,
                    jobs.status AS job_status,
                    COALESCE(publishers.adapter, jobs.platform) AS adapter,
-                   reconciliations.resolution, reconciliations.resolved_at
+                   reconciliations.resolution, reconciliations.resolved_at,
+                   reconciliations.verification_server,
+                   reconciliations.verification_account_id,
+                   reconciliations.verification_checked_at
             FROM publish_attempts AS attempts
             JOIN publish_jobs AS jobs ON jobs.id = attempts.job_id
             LEFT JOIN job_publishers AS publishers ON publishers.job_id = jobs.id

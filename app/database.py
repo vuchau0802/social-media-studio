@@ -160,6 +160,13 @@ def init_db():
                     ADD COLUMN publication_excluded INTEGER NOT NULL DEFAULT 0
                     CHECK (publication_excluded IN (0, 1))
                 """)
+            for column, definition in (
+                ("original_error", "TEXT"),
+                ("original_failure_kind", "TEXT"),
+                ("original_publication_excluded", "INTEGER"),
+            ):
+                if column not in attempt_columns:
+                    connection.execute(f"ALTER TABLE publish_attempts ADD COLUMN {column} {definition}")
 
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS idx_publish_jobs_due
@@ -224,6 +231,12 @@ def init_db():
                     url TEXT
                 )
             """)
+            reconciliation_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(job_reconciliations)")
+            }
+            for column in ("verification_server", "verification_account_id", "verification_checked_at"):
+                if column not in reconciliation_columns:
+                    connection.execute(f"ALTER TABLE job_reconciliations ADD COLUMN {column} TEXT")
 
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS worker_heartbeats (

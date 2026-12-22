@@ -110,7 +110,7 @@ Each article allows 10 Gemini attempts (configurable 1–1000), including failur
 
 ### Mastodon publishing
 
-For real Mastodon publishing, configure an HTTPS server origin and an application token with `read:accounts` and `write:statuses` permissions:
+For real Mastodon publishing and reconciliation, configure an HTTPS server origin and a token with `read:accounts`, `read:statuses`, and `write:statuses`:
 
 ```dotenv
 MASTODON_BASE_URL=https://your-server.example
@@ -130,7 +130,7 @@ Mastodon posts use followers-only visibility. Set `PUBLISHER_MASTODON=mock_x` fo
 
 ### Connect Mastodon with OAuth
 
-Register a Mastodon application with `read:accounts` and `write:statuses`, then add its settings to `.env`. Mastodon labels the Client ID as **Client key**:
+Register a Mastodon application with `read:accounts`, `read:statuses`, and `write:statuses`, then add its settings to `.env`. Mastodon labels the Client ID as **Client key**:
 
 ```dotenv
 MASTODON_CLIENT_ID=your_client_key
@@ -164,7 +164,7 @@ These are application profiles. Validation applies to generation, edits, and app
 
 Jobs snapshot approved text, adapter, account, and a stable idempotency key. Durable leases, dispatch markers, and persisted retry delays support recovery. Configuration failures remain blocked and recoverable.
 
-Ambiguous Mastodon attempts remain blocked. **Confirmed not published** requires durable no-publication evidence for every dispatch; error labels alone do not qualify. Confirmed authentication rejections can recover with the original job/key. Verify an existing post before recording its ID/URL as published. Older unsafe negative resolutions cannot authorize rescheduling.
+Ambiguous Mastodon attempts remain blocked. Negative reconciliation requires no-publication evidence for every dispatch. Positive reconciliation verifies the post ID/URL, account, original caption, and dispatch timing through Mastodon; verified evidence can override an earlier rejection. The original failure remains in audit history. Existing OAuth accounts need reconnection with `read:statuses` for followers-only verification. Legacy default-account jobs use the currently configured credentials.
 
 ## Monitoring and request tracing
 
@@ -207,7 +207,7 @@ flowchart LR
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **306 tests passed**, including confirmed-rejection recovery, earlier ambiguous attempts, stale-worker fencing, and conservative migration. Browser login, Gemini token reporting, and Mastodon publication were verified earlier.
+Latest local result: **322 tests passed**. Simulated-provider tests cover verified positive reconciliation, stale snapshots, and audit preservation. Live Account #1 reconnected successfully with `read:statuses`; browser login, Gemini usage, and Mastodon publication were verified earlier.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

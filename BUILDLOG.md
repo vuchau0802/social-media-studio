@@ -29,6 +29,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 19 — attempt limit | Added a configurable per-article Gemini cap, transactional enforcement, HTTP 429 responses, and dashboard counters; 263 tests passed. Article #3 showed 3/10 attempts used and 7 remaining. |
 | December 19 — hardening | Enforced numeric grounding on edits/approval, blocked unsafe negative Mastodon reconciliation and rescheduling, and added single-operator HTTP Basic with cross-origin write protection. Browser login verified; 296 tests passed. |
 | Reconciliation follow-up | Added durable no-publication evidence for confirmed rejections/pre-send failures. Corrected credentials reuse the original job/key; earlier uncertainty still blocks retries. Added 10 regression tests; 306 passed. |
+| December 22 — verified reconciliation | Added provider checks for positive Mastodon reconciliation, snapshot fencing, and preserved failure audit. Added `read:statuses`; live Account #1 reconnected successfully. All 322 tests passed. |
 
 ## Important corrections
 
@@ -41,6 +42,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 - Gemini listed `gemini-2.5-flash-lite` but rejected new-user requests with 404. Switching to `gemini-3.5-flash-lite` resolved it. Earlier uncertain records were preserved.
 - Authentication stayed unavailable until valid credentials were saved and the image rebuilt. The password minimum was changed to 12 characters at my request; tests cover the boundaries.
 - The initial reconciliation guard was too broad: it blocked confirmed authentication rejections. Explicit evidence now distinguishes these from uncertain sends without trusting legacy error labels.
+- A verification fixture selected the latest attempt instead of the intended earlier ambiguous attempt. Explicit attempt selection fixed the regression.
 
 ## Design and security decisions
 
@@ -53,6 +55,6 @@ Codex helped design the architecture, supplied code and commands that I applied 
 
 ## Verification summary
 
-Latest local run: **306 tests passed** with temporary databases and simulated providers. Reconciliation changes await CI. Earlier manual checks covered operator login, Gemini usage, OAuth, publication, disconnection, recovery, Docker persistence, and tracing.
+Latest local run: **322 tests passed** with temporary databases and simulated providers. Live OAuth reconnection verified the added read permission; positive-reconciliation behavior was checked with simulated providers. These changes await CI. Earlier manual checks covered login, Gemini usage, publication, recovery, Docker persistence, and tracing.
 
 Live publishing verification: Docker job 3 used encrypted Account #1 on December 15, 2026, at 12:30 PM Central. Mastodon identified Social Media Studio OAuth with Followers visibility. [Verified post](https://techhub.social/@chautrongvu/117791745728305699).

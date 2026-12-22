@@ -16,7 +16,7 @@ from uuid import UUID
 
 from app import database
 from app.config import load_mastodon_settings
-from auth_support import app, TEST_AUTH
+from auth_support import app, TEST_AUTH, verified_publication_for_repository_test
 from app.publishers.base import PublishResult
 from app.publishers.errors import (
     AmbiguousPublishError, ConfigurationError, PublishError,
@@ -164,7 +164,10 @@ class ReviewRegressionTests(DatabaseFixture, unittest.TestCase):
         with self.assertRaises(RuntimeError):
             insert_job(1, future)
 
-        reconciliation = reconcile_job(1, "published", result.post_id, result.url)
+        reconciliation = reconcile_job(
+            1, "published", result.post_id, result.url,
+            verification=verified_publication_for_repository_test(1, result.post_id, result.url),
+        )
         self.assertEqual(reconcile_job(1, "published", result.post_id, result.url), reconciliation)
         self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "published")
         self.assertEqual(self.row("SELECT outcome FROM publish_attempts")[0], "success")

@@ -84,7 +84,7 @@ class OAuthRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query["code_challenge_method"], ["S256"])
         self.assertEqual(
             set(query["scope"][0].split()),
-            {"read:accounts", "write:statuses"},
+            {"read:accounts", "read:statuses", "write:statuses"},
         )
         self.assertNotIn("dummy-secret", response.headers["location"])
 
@@ -165,7 +165,7 @@ class OAuthRouteTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={
                 "access_token": "dummy-access-token",
                 "token_type": "Bearer",
-                "scope": "read:accounts write:statuses",
+                "scope": "read:accounts read:statuses write:statuses",
             })
 
         return httpx.Response(200, json={

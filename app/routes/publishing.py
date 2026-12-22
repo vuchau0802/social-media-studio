@@ -4,7 +4,10 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.repositories.history import list_publish_history
 from app.repositories.mock_publications import find_publication
-from app.repositories.jobs import get_publish_summary, list_jobs, reconcile_job
+from app.repositories.jobs import get_publish_summary, list_jobs
+from app.services.reconciliation import reconcile_publication
+from app.publishers.mastodon_verification import PublicationVerificationError
+from app.publishers.errors import ConfigurationError
 from app.schemas import JobReconciliation
 
 router = APIRouter(tags=["publishing"])
@@ -64,10 +67,14 @@ def get_publish_jobs(
 @router.post("/publish-jobs/{job_id}/reconcile")
 def reconcile_publish_job(job_id: int, body: JobReconciliation):
     try:
-        return reconcile_job(
+        return reconcile_publication(
             job_id, body.resolution, body.provider_post_id,
             str(body.url) if body.url else None,
         )
+    except PublicationVerificationError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from None
+    except ConfigurationError:
+        raise HTTPException(status_code=503, detail="Publication verification configuration is unavailable.") from None
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except ValueError as error:

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 import httpx
 
 from app import database
-from auth_support import app, TEST_AUTH
+from auth_support import app, TEST_AUTH, verified_publication_for_repository_test
 from app.repositories.jobs import insert_job, reconcile_job
 from app.repositories.posts import insert_post
 from app.repositories.variants import insert_variants
@@ -128,6 +128,7 @@ class ReconciliationSafetyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_earlier_ambiguous_dispatch_survives_later_verified_rejection(self):
         self.attempt()
+        earlier_attempt_id = self.row("SELECT MAX(id) FROM publish_attempts")[0]
         self.attempt()
         self.execute(
             """UPDATE publish_attempts SET publication_excluded = 1, failure_kind = 'configuration'
@@ -139,7 +140,13 @@ class ReconciliationSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.row("SELECT COUNT(*) FROM publish_attempts")[0], 2)
         self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "needs_reconciliation")
         self.assertEqual((await self.negative_resolution()).status_code, 409)
-        reconcile_job(self.job["id"], "published", "123", "https://example.social/@test/123")
+        reconcile_job(
+            self.job["id"], "published", "123", "https://example.social/@test/123",
+            verification=verified_publication_for_repository_test(
+                self.job["id"], "123", "https://example.social/@test/123",
+                attempt_id=earlier_attempt_id,
+            ),
+        )
         self.assertEqual(self.row("SELECT outcome FROM publish_attempts ORDER BY id LIMIT 1")[0], "success")
         self.assertEqual(self.row("SELECT outcome FROM publish_attempts ORDER BY id DESC LIMIT 1")[0], "failed")
 

@@ -5,6 +5,7 @@ from app.publishers.errors import (
     AmbiguousPublishError, UnpublishedConfigurationError, PublishError, RetryablePublishError,
 )
 from app.publishers.retry import retry_delay
+from app.publishers.mastodon_verification import MastodonPublication, verify_mastodon_publication
 
 class MastodonPublisher:
     def __init__(
@@ -17,6 +18,15 @@ class MastodonPublisher:
         self.base_url = base_url.rstrip("/")
         self._access_token = access_token
         self.transport = transport
+
+    def verify_publication(
+        self, post_id: str, url: str, expected_text: str,
+        *, expected_account_id: str | None = None,
+    ) -> MastodonPublication:
+        return verify_mastodon_publication(
+            self.base_url, self._access_token, post_id, url, expected_text,
+            expected_account_id=expected_account_id, transport=self.transport,
+        )
 
     def publish(self, text: str, idempotency_key: str) -> PublishResult:
         try:

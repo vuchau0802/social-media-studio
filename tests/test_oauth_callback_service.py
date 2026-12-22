@@ -39,7 +39,7 @@ class OAuthCallbackServiceTests(unittest.TestCase):
         self.token_payload = {
             "access_token": "dummy-access-token",
             "token_type": "Bearer",
-            "scope": "read:accounts write:statuses",
+            "scope": "read:accounts read:statuses write:statuses",
         }
         self.account_payload = {"id": "123", "acct": "demo-user"}
         self.flow = self.new_flow()
@@ -149,6 +149,12 @@ class OAuthCallbackServiceTests(unittest.TestCase):
                 self.assertNotIn("private-provider-message", str(caught.exception))
                 self.assertEqual(list_accounts(), [])
 
+    def test_missing_status_read_permission_is_rejected(self):
+        self.token_payload["scope"] = "read:accounts write:statuses"
+        with self.assertRaisesRegex(OAuthConnectionError, "Required permissions"):
+            self.finish(flow=self.flow)
+        self.assertEqual(list_accounts(), [])
+
     def test_invalid_token_or_account_payload_is_rejected(self):
         cases = (
             ({}, {"id": "123", "acct": "demo-user"}),
@@ -164,7 +170,7 @@ class OAuthCallbackServiceTests(unittest.TestCase):
                 {
                     "access_token": "dummy-access-token",
                     "token_type": "Bearer",
-                    "scope": "read:accounts write:statuses",
+                    "scope": "read:accounts read:statuses write:statuses",
                 },
                 {},
             ),

@@ -29,6 +29,8 @@ Single-operator HTTP Basic authentication protects application routes, docs, and
 
 SQLite uses WAL, bounded lock retries, and transactional leases. Workers record dispatch before provider calls, reuse stable keys, and respect persisted retry delays. Ambiguous Mastodon outcomes require reconciliation before another send; unavailable configuration blocks the job. Shutdown is cooperative, and the local launcher supervises workers.
 
+Positive Mastodon reconciliation performs read-only provider checks outside the database transaction, then rechecks job/attempt snapshots before committing. Server, account, source text, URL, and timing must match. Verified evidence may override a prior rejection; original failure fields are preserved separately from success.
+
 OAuth uses single-use state, browser binding, and S256 PKCE. Account tokens use AES-256-GCM with random nonces and account-bound context. Disconnect disables new dispatch before remote revocation; failures remain retryable. Logs omit credentials and request content. Secrets stay in ignored `.env`; examples contain no keys.
 
 Gemini costs are recorded as zero for a Free Tier project; the app cannot enforce the external billing tier. Missing usage metadata remains unknown. No automatic generation retry or provider fallback occurs.

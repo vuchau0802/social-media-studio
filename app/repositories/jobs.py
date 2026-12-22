@@ -4,7 +4,9 @@ from uuid import uuid4
 
 from app.database import begin_immediate, connect_db
 from app.config import resolve_publisher
-from app.repositories.publication_safety import has_unresolved_mastodon_dispatch
+from app.repositories.publication_safety import (
+    VerifiedPublication, attempts_snapshot, job_snapshot, has_unresolved_mastodon_dispatch,
+)
 
 
 def insert_job(
@@ -149,9 +151,37 @@ def insert_job(
             }
 
 
+def reconciliation_context(job_id: int) -> dict:
+    """Capture a consistent snapshot, then release the DB before provider lookups."""
+    with connect_db() as connection:
+        connection.row_factory = sqlite3.Row
+        with connection:
+            connection.execute("BEGIN")
+            row = connection.execute(
+                """SELECT jobs.*, COALESCE(publishers.adapter, jobs.platform) AS adapter
+                   FROM publish_jobs AS jobs
+                   LEFT JOIN job_publishers AS publishers ON publishers.job_id = jobs.id
+                   WHERE jobs.id = ?""", (job_id,),
+            ).fetchone()
+            if row is None:
+                raise LookupError("Publish job not found.")
+            attempts = connection.execute(
+                "SELECT * FROM publish_attempts WHERE job_id = ? ORDER BY id", (job_id,),
+            ).fetchall()
+            previous = connection.execute(
+                "SELECT * FROM job_reconciliations WHERE job_id = ?", (job_id,),
+            ).fetchone()
+            return {
+                **dict(row),
+                "attempts": [dict(attempt) for attempt in attempts],
+                "previous": dict(previous) if previous else None,
+            }
+
+
 def reconcile_job(
     job_id: int, resolution: str,
     provider_post_id: str | None = None, url: str | None = None,
+    *, verification: VerifiedPublication | None = None,
 ) -> dict:
     if resolution not in {"published", "not_published"}:
         raise ValueError("Invalid reconciliation resolution.")
@@ -199,34 +229,47 @@ def reconcile_job(
             now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
             if resolution == "published":
-                if job["status"] == "blocked_configuration" and not has_unresolved_mastodon_dispatch(connection, job_id):
-                    raise RuntimeError(
-                        "Configuration-blocked jobs can only be reconciled as not_published."
-                    )
-
-                attempt = connection.execute(
-                    """
-                    SELECT id, dispatch_started_at
-                    FROM publish_attempts
-                    WHERE job_id = ?
-                      AND dispatch_started_at IS NOT NULL
-                      AND NOT (outcome = 'failed' AND publication_excluded = 1)
-                    ORDER BY id DESC
-                    LIMIT 1
-                    """,
-                    (job_id,),
+                adapter = connection.execute(
+                    "SELECT adapter FROM job_publishers WHERE job_id = ?", (job_id,),
                 ).fetchone()
-
-                if attempt is None or attempt["dispatch_started_at"] is None:
+                adapter = adapter[0] if adapter else job["platform"]
+                attempts = connection.execute(
+                    "SELECT * FROM publish_attempts WHERE job_id = ? ORDER BY id", (job_id,),
+                ).fetchall()
+                dispatched = [row for row in attempts if row["dispatch_started_at"] is not None]
+                if not dispatched:
+                    if job["status"] == "blocked_configuration":
+                        raise RuntimeError("Configuration-blocked jobs without a dispatch cannot be marked published.")
                     raise RuntimeError(
                         "Published reconciliation requires a dispatched attempt."
                     )
+                if adapter == "mastodon":
+                    if not isinstance(verification, VerifiedPublication):
+                        raise RuntimeError("Mastodon publication must be verified with the provider before reconciliation.")
+                    if (
+                        verification.job_snapshot != job_snapshot({**dict(job), "adapter": adapter})
+                        or verification.attempts_snapshot != attempts_snapshot(attempts)
+                        or verification.provider_post_id != provider_post_id
+                        or verification.url != url
+                    ):
+                        raise RuntimeError("Job changed during provider verification. Refresh and verify again.")
+                    attempt = next((row for row in dispatched if row["id"] == verification.attempt_id), None)
+                    if attempt is None:
+                        raise RuntimeError("Verified publication requires a matching dispatched attempt.")
+                else:
+                    attempt = dispatched[-1]
+
+                if any(row["outcome"] == "success" for row in attempts):
+                    raise RuntimeError("This job already has a successful attempt. Refresh its history.")
 
                 connection.execute(
                     """
                     UPDATE publish_attempts
                     SET outcome = 'success', finished_at = ?,
-                        provider_post_id = ?, url = ?
+                        provider_post_id = ?, url = ?,
+                        original_error = error, original_failure_kind = failure_kind,
+                        original_publication_excluded = publication_excluded,
+                        error = NULL, failure_kind = NULL, publication_excluded = 0
                     WHERE id = ?
                     """,
                     (now, provider_post_id, url, attempt["id"]),
@@ -244,10 +287,16 @@ def reconcile_job(
             connection.execute(
                 """
                 INSERT INTO job_reconciliations (
-                    job_id, resolution, resolved_at, provider_post_id, url
-                ) VALUES (?, ?, ?, ?, ?)
+                    job_id, resolution, resolved_at, provider_post_id, url,
+                    verification_server, verification_account_id, verification_checked_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (job_id, resolution, now, provider_post_id, url),
+                (
+                    job_id, resolution, now, provider_post_id, url,
+                    verification.server_url if verification else None,
+                    verification.provider_account_id if verification else None,
+                    verification.checked_at if verification else None,
+                ),
             )
             return dict(connection.execute(
                 "SELECT * FROM job_reconciliations WHERE job_id = ?", (job_id,),

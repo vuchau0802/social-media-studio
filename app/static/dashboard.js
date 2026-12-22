@@ -181,6 +181,12 @@ function renderHistoryCard(card, row) {
     if (row.error) {
         card.append(element("p", row.error));
     }
+    if (row.original_error) {
+        card.append(element("p", `Prior failure (before reconciliation): ${row.original_error}`, "meta"));
+    }
+    if (row.verification_checked_at) {
+        card.append(element("p", `Provider verified: ${row.verification_checked_at}`, "meta"));
+    }
 
     if (row.resolution) {
         card.append(element(
@@ -1033,7 +1039,7 @@ function addReconciliationForm(card, job) {
 
     resolution.append(new Option("Confirmed not published", "not_published"));
 
-    if (job.status !== "blocked_configuration") {
+    if (job.status !== "blocked_configuration" || job.adapter === "mastodon") {
         resolution.append(new Option("Confirmed published", "published"));
     }
 
@@ -1108,7 +1114,8 @@ function addReconciliationForm(card, job) {
         fields.append(element(
             "p",
             "Mastodon jobs can be marked not published only when every dispatch " +
-            "has confirmed no-publication evidence. Keep uncertain outcomes blocked.",
+            "has confirmed no-publication evidence. Published resolutions are checked " +
+            "with the provider and can override an earlier rejection. Keep uncertain outcomes blocked.",
             "meta",
         ));
     }

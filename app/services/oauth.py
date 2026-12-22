@@ -26,7 +26,7 @@ def begin_oauth(
         "response_type": "code",
         "client_id": settings.client_id,
         "redirect_uri": settings.redirect_uri,
-        "scope": "read:accounts write:statuses",
+        "scope": "read:accounts read:statuses write:statuses",
         "state": flow.state,
         "code_challenge": flow.code_challenge,
         "code_challenge_method": "S256",
@@ -133,7 +133,7 @@ def complete_oauth(
             granted = set(scope.split())
             if not all(
                 required in granted or required.split(":")[0] in granted
-                for required in ("read:accounts", "write:statuses")
+                for required in ("read:accounts", "read:statuses", "write:statuses")
             ):
                 raise OAuthConnectionError(
                     "Required permissions were not granted. Start again."
