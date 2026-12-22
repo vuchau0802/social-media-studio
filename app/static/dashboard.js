@@ -1107,8 +1107,8 @@ function addReconciliationForm(card, job) {
     if (job.adapter === "mastodon") {
         fields.append(element(
             "p",
-            "Mastodon jobs with a recorded dispatch cannot be marked not published. " +
-            "Check the provider; keep an uncertain outcome blocked.",
+            "Mastodon jobs can be marked not published only when every dispatch " +
+            "has confirmed no-publication evidence. Keep uncertain outcomes blocked.",
             "meta",
         ));
     }

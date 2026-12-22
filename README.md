@@ -164,7 +164,7 @@ These are application profiles. Validation applies to generation, edits, and app
 
 Jobs snapshot approved text, adapter, account, and a stable idempotency key. Durable leases, dispatch markers, and persisted retry delays support recovery. Configuration failures remain blocked and recoverable.
 
-Ambiguous Mastodon outcomes remain blocked. After any recorded Mastodon dispatch, **Confirmed not published** is refused to prevent a new send with a fresh key. Verify an existing publication before recording **Confirmed published** with its ID/URL. Jobs never dispatched and mock jobs retain negative reconciliation; historical unsafe negative resolutions cannot authorize rescheduling.
+Ambiguous Mastodon attempts remain blocked. **Confirmed not published** requires durable no-publication evidence for every dispatch; error labels alone do not qualify. Confirmed authentication rejections can recover with the original job/key. Verify an existing post before recording its ID/URL as published. Older unsafe negative resolutions cannot authorize rescheduling.
 
 ## Monitoring and request tracing
 
@@ -207,7 +207,7 @@ flowchart LR
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **296 tests passed**, covering authentication, edit/approval grounding, reconciliation guards, and existing workflows. Browser login was verified after rebuilding Docker. Live Gemini token reporting and Mastodon publication were verified earlier.
+Latest local result: **306 tests passed**, including confirmed-rejection recovery, earlier ambiguous attempts, stale-worker fencing, and conservative migration. Browser login, Gemini token reporting, and Mastodon publication were verified earlier.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

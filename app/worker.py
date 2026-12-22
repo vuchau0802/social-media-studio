@@ -8,7 +8,7 @@ from app.repositories.heartbeats import record_heartbeat, remove_heartbeat
 from app.database import init_db
 from app.publishers.errors import (
     AmbiguousPublishError, ConfigurationError, PublishError,
-    RetryablePublishError, public_error_details,
+    RetryablePublishError, UnpublishedConfigurationError, public_error_details,
 )
 from app.publishers.registry import get_publisher
 from app.repositories.worker import claim_due_job, finish_attempt, mark_dispatch_started
@@ -79,10 +79,18 @@ def run_once(stop_event: Event | None = None) -> bool:
             job["idempotency_key"],
         )
     except ConfigurationError as error:
+        excluded = isinstance(error, UnpublishedConfigurationError)
+        if job["adapter"] == "mastodon" and not excluded:
+            finish_attempt(
+                job, "failed", error=public_error_details(error),
+                failure_state="needs_reconciliation", failure_kind="ambiguous",
+            )
+            return True
         finish_attempt(
             job, "failed", error=public_error_details(error), retry_after_seconds=30,
             safe_to_retry=True, failure_state="blocked_configuration",
             failure_kind="configuration",
+            publication_excluded=excluded,
         )
         return True
     except RetryablePublishError as error:
@@ -93,6 +101,7 @@ def run_once(stop_event: Event | None = None) -> bool:
             retry_after_seconds=error.retry_after_seconds,
             safe_to_retry=True,
             failure_kind=error.failure_kind,
+            publication_excluded=True,
         )
         logger.warning(
             "Job %s retryable failure recorded: %s",

@@ -10,6 +10,7 @@ from app.services.retry_policy import (
     next_retry_at,
 )
 from app.publishers.errors import ConfigurationError
+from app.repositories.publication_safety import has_unresolved_mastodon_dispatch
 
 def claim_due_job(lease_seconds: int = 60) -> dict | None:
     if lease_seconds <= 0:
@@ -74,18 +75,9 @@ def claim_due_job(lease_seconds: int = 60) -> dict | None:
             limit_error = None
             recovery_state = "failed"
 
-            unfinished = connection.execute(
-                """
-                SELECT dispatch_started_at FROM publish_attempts
-                WHERE job_id = ? AND outcome = 'started'
-                ORDER BY id DESC LIMIT 1
-                """,
-                (job["id"],),
-            ).fetchone()
-
-            if job["adapter"] == "mastodon" and unfinished and unfinished[0]:
+            if job["adapter"] == "mastodon" and has_unresolved_mastodon_dispatch(connection, job["id"]):
                 recovery_state = "needs_reconciliation"
-                limit_error = "Provider outcome unknown after interrupted dispatch. Reconcile before retrying."
+                limit_error = "Provider outcome unknown after dispatch. Reconcile before retrying."
             elif attempt_count >= MAX_ATTEMPTS:
                 limit_error = "Maximum publish attempts reached."
             elif first_started_at is not None and not job["safe_to_retry"]:
@@ -198,9 +190,14 @@ def finish_attempt(
     safe_to_retry: bool = False,
     failure_state: str = "failed",
     failure_kind: str | None = None,
+    publication_excluded: bool = False,
 ) -> bool:
     if outcome not in {"success", "failed"}:
         raise ValueError("Outcome must be success or failed.")
+    if type(publication_excluded) is not bool or (publication_excluded and outcome != "failed"):
+        raise ValueError("No-publication evidence is only valid for failed attempts.")
+    if publication_excluded and (post_id or url or failure_state == "needs_reconciliation"):
+        raise ValueError("No-publication evidence conflicts with the recorded outcome.")
     if retry_after_seconds is not None and outcome != "failed":
         raise ValueError("Only failed attempts can schedule a retry.")
     if failure_state not in {"failed", "blocked_configuration", "needs_reconciliation"}:
@@ -258,7 +255,8 @@ def finish_attempt(
                 """
                 UPDATE publish_attempts
                 SET outcome = ?, finished_at = ?,
-                    provider_post_id = ?, url = ?, error = ?, failure_kind = ?
+                    provider_post_id = ?, url = ?, error = ?, failure_kind = ?,
+                    publication_excluded = ?
                 WHERE id = ?
                 """,
                 (
@@ -268,6 +266,7 @@ def finish_attempt(
                     url,
                     error[:500] if error else None,
                     failure_kind,
+                    int(publication_excluded),
                     job["attempt_id"],
                 ),
             )

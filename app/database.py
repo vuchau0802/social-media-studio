@@ -153,6 +153,13 @@ def init_db():
                 connection.execute(
                     "ALTER TABLE publish_attempts ADD COLUMN failure_kind TEXT"
                 )
+            if "publication_excluded" not in attempt_columns:
+                # Do not infer safety from legacy error labels or messages.
+                connection.execute("""
+                    ALTER TABLE publish_attempts
+                    ADD COLUMN publication_excluded INTEGER NOT NULL DEFAULT 0
+                    CHECK (publication_excluded IN (0, 1))
+                """)
 
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS idx_publish_jobs_due

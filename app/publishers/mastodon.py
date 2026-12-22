@@ -2,7 +2,7 @@ import httpx
 
 from app.publishers.base import PublishResult
 from app.publishers.errors import (
-    AmbiguousPublishError, ConfigurationError, PublishError, RetryablePublishError,
+    AmbiguousPublishError, UnpublishedConfigurationError, PublishError, RetryablePublishError,
 )
 from app.publishers.retry import retry_delay
 
@@ -51,7 +51,7 @@ class MastodonPublisher:
             )
 
         if response.status_code in {401, 403}:
-            raise ConfigurationError(
+            raise UnpublishedConfigurationError(
                 f"Mastodon returned HTTP {response.status_code}.",
                 status_code=response.status_code,
             )

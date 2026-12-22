@@ -13,6 +13,10 @@ class ConfigurationError(ValueError):
         self.status_code = status_code
 
 
+class UnpublishedConfigurationError(ConfigurationError):
+    """The adapter confirms no publication: pre-send failure or auth rejection."""
+
+
 class RetryablePublishError(PublishError):
     """The provider has definitely rejected the operation or no send occurred."""
 

@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 
@@ -11,6 +11,10 @@ from auth_support import app, TEST_AUTH
 from app.repositories.jobs import insert_job, reconcile_job
 from app.repositories.posts import insert_post
 from app.repositories.variants import insert_variants
+from app.publishers.errors import ConfigurationError, UnpublishedConfigurationError
+from app.publishers.mastodon import MastodonPublisher
+from app.repositories.worker import claim_due_job, finish_attempt, mark_dispatch_started
+from app.worker import run_once
 
 
 class ReconciliationSafetyTests(unittest.IsolatedAsyncioTestCase):
@@ -64,6 +68,149 @@ class ReconciliationSafetyTests(unittest.IsolatedAsyncioTestCase):
             f"/publish-jobs/{self.job['id']}/reconcile",
             json={"resolution": "not_published"},
         )
+
+    def make_due(self):
+        past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        self.execute("UPDATE publish_jobs SET scheduled_at = ?", (past,))
+        self.execute("UPDATE job_retry_state SET next_attempt_at = ?", (past,))
+        self.execute("UPDATE job_leases SET expires_at = ?", (past,))
+
+    async def test_confirmed_auth_rejections_allow_negative_reconciliation_and_rescheduling(self):
+        for status in (401, 403):
+            with self.subTest(status=status):
+                self.execute("DELETE FROM job_reconciliations")
+                self.execute("UPDATE publish_jobs SET status = 'pending'")
+                self.make_due()
+                publisher = MastodonPublisher(
+                    "https://example.social", "dummy-token",
+                    transport=httpx.MockTransport(lambda request: httpx.Response(status)),
+                )
+                with patch("app.worker.get_publisher", return_value=publisher):
+                    self.assertTrue(run_once())
+                row = self.row(
+                    """SELECT dispatch_started_at, publication_excluded, outcome
+                       FROM publish_attempts ORDER BY id DESC LIMIT 1"""
+                )
+                self.assertIsNotNone(row[0])
+                self.assertEqual(row[1:], (1, "failed"))
+                self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "blocked_configuration")
+                self.assertEqual((await self.negative_resolution()).status_code, 200)
+        with patch("app.repositories.jobs.resolve_publisher", return_value="mastodon"):
+            replacement = insert_job(self.variant_id, self.new_slot())
+        self.assertNotEqual(replacement["idempotency_key"], self.job["idempotency_key"])
+
+    async def test_explicit_pre_send_configuration_failure_allows_negative_resolution(self):
+        self.make_due()
+        publisher = Mock()
+        publisher.publish.side_effect = UnpublishedConfigurationError("Local credentials unavailable before send.")
+        with patch("app.worker.get_publisher", return_value=publisher):
+            self.assertTrue(run_once())
+        self.assertEqual(self.row("SELECT publication_excluded FROM publish_attempts")[0], 1)
+        self.assertEqual((await self.negative_resolution()).status_code, 200)
+
+    async def test_generic_post_dispatch_configuration_error_remains_ambiguous(self):
+        self.make_due()
+        publisher = Mock()
+        publisher.publish.side_effect = ConfigurationError("Unclassified failure after entering adapter.")
+        with patch("app.worker.get_publisher", return_value=publisher):
+            self.assertTrue(run_once())
+        self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "needs_reconciliation")
+        self.assertEqual(self.row("SELECT publication_excluded FROM publish_attempts")[0], 0)
+        self.assertEqual(self.row("SELECT COUNT(*) FROM job_retry_state")[0], 0)
+        self.assertEqual((await self.negative_resolution()).status_code, 409)
+        self.assertIsNone(claim_due_job())
+
+    async def test_configuration_label_alone_cannot_prove_no_publication(self):
+        self.attempt()
+        self.execute("UPDATE publish_attempts SET failure_kind = 'configuration'")
+        self.execute("UPDATE publish_jobs SET status = 'blocked_configuration'")
+        self.assertEqual((await self.negative_resolution()).status_code, 409)
+
+    async def test_earlier_ambiguous_dispatch_survives_later_verified_rejection(self):
+        self.attempt()
+        self.attempt()
+        self.execute(
+            """UPDATE publish_attempts SET publication_excluded = 1, failure_kind = 'configuration'
+               WHERE id = (SELECT MAX(id) FROM publish_attempts)"""
+        )
+        self.execute("UPDATE publish_jobs SET status = 'blocked_configuration'")
+        self.make_due()
+        self.assertIsNone(claim_due_job())
+        self.assertEqual(self.row("SELECT COUNT(*) FROM publish_attempts")[0], 2)
+        self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "needs_reconciliation")
+        self.assertEqual((await self.negative_resolution()).status_code, 409)
+        reconcile_job(self.job["id"], "published", "123", "https://example.social/@test/123")
+        self.assertEqual(self.row("SELECT outcome FROM publish_attempts ORDER BY id LIMIT 1")[0], "success")
+        self.assertEqual(self.row("SELECT outcome FROM publish_attempts ORDER BY id DESC LIMIT 1")[0], "failed")
+
+    async def test_corrected_credentials_recover_original_job_with_original_key(self):
+        self.make_due()
+        keys = []
+
+        def reject(request):
+            keys.append(request.headers["Idempotency-Key"])
+            return httpx.Response(401)
+
+        def accept(request):
+            keys.append(request.headers["Idempotency-Key"])
+            return httpx.Response(200, json={"id": "123", "url": "https://example.social/@test/123"})
+
+        for handler in (reject, accept):
+            publisher = MastodonPublisher(
+                "https://example.social", "dummy-token",
+                transport=httpx.MockTransport(handler),
+            )
+            self.make_due()
+            with patch("app.worker.get_publisher", return_value=publisher):
+                self.assertTrue(run_once())
+        self.assertEqual(keys, [self.job["idempotency_key"]] * 2)
+        self.assertEqual(self.row("SELECT COUNT(*) FROM publish_jobs")[0], 1)
+        self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "published")
+        self.assertEqual(self.row("SELECT COUNT(*) FROM publish_attempts WHERE outcome = 'success'")[0], 1)
+
+    async def test_stale_worker_cannot_write_no_publication_evidence(self):
+        self.make_due()
+        stale = claim_due_job()
+        self.make_due()
+        replacement = claim_due_job()
+        self.assertNotEqual(stale["lease_token"], replacement["lease_token"])
+        self.assertFalse(finish_attempt(
+            stale, "failed", publication_excluded=True,
+            failure_kind="configuration", failure_state="blocked_configuration",
+        ))
+        self.assertEqual(self.row(
+            "SELECT publication_excluded FROM publish_attempts WHERE id = ?",
+            (stale["attempt_id"],),
+        )[0], 0)
+
+    async def test_legacy_attempts_are_migrated_without_inferred_safety(self):
+        self.attempt()
+        self.execute("UPDATE publish_attempts SET failure_kind = 'configuration'")
+        self.execute("ALTER TABLE publish_attempts DROP COLUMN publication_excluded")
+        database.init_db()
+        self.assertEqual(self.row("SELECT publication_excluded FROM publish_attempts")[0], 0)
+        self.assertEqual((await self.negative_resolution()).status_code, 409)
+
+    async def test_rate_limit_rejection_records_no_publication_evidence(self):
+        self.make_due()
+        publisher = MastodonPublisher(
+            "https://example.social", "dummy-token",
+            transport=httpx.MockTransport(lambda request: httpx.Response(429, headers={"Retry-After": "45"})),
+        )
+        with patch("app.worker.get_publisher", return_value=publisher):
+            self.assertTrue(run_once())
+        database.init_db()
+        self.assertEqual(self.row("SELECT publication_excluded FROM publish_attempts")[0], 1)
+        self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "pending")
+        self.execute("UPDATE publish_jobs SET status = 'failed'")
+        self.assertEqual((await self.negative_resolution()).status_code, 200)
+
+    async def test_success_cannot_be_recorded_as_excluded_publication(self):
+        self.make_due()
+        job = claim_due_job()
+        with self.assertRaises(ValueError):
+            finish_attempt(job, "success", publication_excluded=True)
+        self.assertEqual(self.row("SELECT outcome, publication_excluded FROM publish_attempts"), ("started", 0))
 
     async def test_dispatched_mastodon_negative_resolution_is_atomic_and_blocks_reschedule(self):
         self.attempt()
