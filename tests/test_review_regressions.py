@@ -26,7 +26,7 @@ from app.publishers.mastodon import MastodonPublisher
 from app.publishers.mock import MockXPublisher
 from app.repositories.jobs import insert_job, reconcile_job
 from app.repositories.worker import claim_due_job, finish_attempt, mark_dispatch_started
-from app.worker import main as worker_main, run_once
+from app.worker import main as worker_main, run_once, serve_worker
 from app.repositories.heartbeats import (
     has_active_worker,
     record_heartbeat,
@@ -83,6 +83,45 @@ class DatabaseFixture:
 
 
 class ReviewRegressionTests(DatabaseFixture, unittest.TestCase):
+    def test_database_contention_after_acceptance_does_not_resend(self):
+        self.use_mastodon()
+        stop = Event()
+        waits = []
+
+        def accept(text, key):
+            publication = MockXPublisher().publish(text, key)
+            return PublishResult(
+                publication.post_id,
+                f"https://example.org/@test/{publication.post_id}",
+            )
+
+        publisher = Mock()
+        publisher.publish.side_effect = accept
+        error = sqlite3.OperationalError("database is locked")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+
+        def wait(seconds):
+            waits.append(seconds)
+            if len(waits) == 1:
+                self.make_due()
+            else:
+                stop.set()
+            return stop.is_set()
+
+        with patch(
+            "app.worker.get_publisher", return_value=publisher,
+        ), patch(
+            "app.worker.finish_attempt", side_effect=error,
+        ) as finish, patch.object(stop, "wait", side_effect=wait):
+            serve_worker(stop)
+
+        publisher.publish.assert_called_once()
+        finish.assert_called_once()
+        self.assertEqual(self.row("SELECT COUNT(*) FROM mock_publications")[0], 1)
+        self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "needs_reconciliation")
+        self.assertEqual(self.row("SELECT COUNT(*) FROM publish_attempts")[0], 1)
+        self.assertEqual(waits, [1, 2])
+
     def test_mastodon_dispatch_marker_survives_process_exit(self):
         self.use_mastodon()
         code = dedent("""

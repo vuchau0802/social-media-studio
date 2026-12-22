@@ -33,7 +33,7 @@ class VariantGenerationError(ValueError):
         self.detail = {"platform": platform, "errors": errors}
         super().__init__(" ".join(errors))
 
-def _generation_tokens(provider) -> tuple[int, int, int] | None:
+def _generation_tokens(provider) -> tuple[int | None, int | None, int | None] | None:
     if not isinstance(provider, GeminiCaptionGenerator):
         return None
 
@@ -70,20 +70,16 @@ def create_post_variants(post_id: int) -> list[dict]:
             usage_id,
             actual_micro_usd=None if error.uncertain else 0,
             token_usage=_generation_tokens(provider),
+            generation_outcome=error.generation_outcome,
         )
         raise
     except Exception:
         finish_generation(
             usage_id,
             token_usage=_generation_tokens(provider),
+            generation_outcome="failed",
         )
         raise
-
-    finish_generation(
-        usage_id,
-        actual_micro_usd=0,
-        token_usage=_generation_tokens(provider),
-    )
 
     for draft in drafts:
         errors = validate_variant(
@@ -98,12 +94,34 @@ def create_post_variants(post_id: int) -> list[dict]:
         )
 
         if errors:
+            finish_generation(
+                usage_id,
+                actual_micro_usd=0,
+                token_usage=_generation_tokens(provider),
+                generation_outcome="rejected",
+            )
             raise VariantGenerationError(
                 draft["platform"],
                 errors,
             )
 
-    return insert_variants(post_id, drafts)
+    try:
+        saved = insert_variants(post_id, drafts)
+    except Exception:
+        finish_generation(
+            usage_id,
+            actual_micro_usd=0,
+            token_usage=_generation_tokens(provider),
+            generation_outcome="failed",
+        )
+        raise
+    finish_generation(
+        usage_id,
+        actual_micro_usd=0,
+        token_usage=_generation_tokens(provider),
+        generation_outcome="saved",
+    )
+    return saved
 
 
 def get_post_variants(post_id: int) -> list[dict]:

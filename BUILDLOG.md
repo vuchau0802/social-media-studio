@@ -30,6 +30,8 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 19 — hardening | Enforced numeric grounding on edits/approval, blocked unsafe negative Mastodon reconciliation and rescheduling, and added single-operator HTTP Basic with cross-origin write protection. Browser login verified; 296 tests passed. |
 | Reconciliation follow-up | Added durable no-publication evidence for confirmed rejections/pre-send failures. Corrected credentials reuse the original job/key; earlier uncertainty still blocks retries. Added 10 regression tests; 306 passed. |
 | December 22 — verified reconciliation | Added provider checks for positive Mastodon reconciliation, snapshot fencing, and preserved failure audit. Added `read:statuses`; live Account #1 reconnected successfully. All 322 tests passed. |
+| December 22 — worker resilience | Added interruptible backoff for SQLite BUSY/LOCKED errors during startup and processing. Non-transient errors stop cleanly. Eight regression tests cover recovery and no resend after acceptance; 330 tests passed. |
+| December 22 — generation outcomes | Preserved partial token reports and separated saved/rejected/truncated/failed outcomes from cost tracking. All 342 tests passed. Live Gemini saved three drafts with 180 input, 81 output, and unknown thinking tokens. |
 
 ## Important corrections
 
@@ -55,6 +57,6 @@ Codex helped design the architecture, supplied code and commands that I applied 
 
 ## Verification summary
 
-Latest local run: **322 tests passed** with temporary databases and simulated providers. Live OAuth reconnection verified the added read permission; positive-reconciliation behavior was checked with simulated providers. These changes await CI. Earlier manual checks covered login, Gemini usage, publication, recovery, Docker persistence, and tracing.
+Latest local run: **342 tests passed**. Live template and Gemini generation confirmed saved outcomes and unknown token fields. Worker-resilience and generation-outcome changes await CI; earlier reconciliation changes passed all three checks.
 
 Live publishing verification: Docker job 3 used encrypted Account #1 on December 15, 2026, at 12:30 PM Central. Mastodon identified Social Media Studio OAuth with Followers visibility. [Verified post](https://techhub.social/@chautrongvu/117791745728305699).

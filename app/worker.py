@@ -5,7 +5,7 @@ import sqlite3
 from uuid import uuid4
 
 from app.repositories.heartbeats import record_heartbeat, remove_heartbeat
-from app.database import init_db
+from app.database import init_db, is_transient_sqlite_error
 from app.publishers.errors import (
     AmbiguousPublishError, ConfigurationError, PublishError,
     RetryablePublishError, UnpublishedConfigurationError, public_error_details,
@@ -157,6 +157,52 @@ def run_once(stop_event: Event | None = None) -> bool:
     return True
 
 
+def serve_worker(stop_event: Event) -> None:
+    worker_id = str(uuid4())
+    initialized = False
+    heartbeat_registered = False
+    retry_delay = 1
+
+    try:
+        while not stop_event.is_set():
+            try:
+                if not initialized:
+                    init_db()
+                    initialized = True
+                    logger.info("Worker started.")
+
+                record_heartbeat(worker_id)
+                heartbeat_registered = True
+
+                if not run_once(stop_event):
+                    stop_event.wait(2)
+            except sqlite3.Error as error:
+                if not is_transient_sqlite_error(error):
+                    logger.error(
+                        "Non-transient SQLite failure (%s); stopping worker.",
+                        type(error).__name__,
+                    )
+                    raise SystemExit(
+                        "Worker stopped after a non-transient database failure."
+                    ) from None
+
+                logger.warning(
+                    "Temporary SQLite contention; retrying after %s seconds.",
+                    retry_delay,
+                )
+                stop_event.wait(retry_delay)
+                retry_delay = min(retry_delay * 2, 30)
+            else:
+                retry_delay = 1
+    finally:
+        if heartbeat_registered:
+            try:
+                remove_heartbeat(worker_id)
+            except (sqlite3.Error, OSError):
+                logger.warning("Could not remove worker heartbeat during shutdown.")
+        logger.info("Worker stopped.")
+
+
 def main():
     logging.basicConfig(
         level=logging.INFO,
@@ -173,21 +219,7 @@ def main():
     for stop_signal in signals:
         signal.signal(stop_signal, request_stop)
 
-    init_db()
-    worker_id = str(uuid4())
-    logger.info("Worker started.")
-
-    try:
-        while not stop_event.is_set():
-            record_heartbeat(worker_id)
-            if not run_once(stop_event):
-                stop_event.wait(2)
-    finally:
-        try:
-            remove_heartbeat(worker_id)
-        except (sqlite3.Error, OSError):
-            logger.warning("Could not remove worker heartbeat during shutdown.")
-        logger.info("Worker stopped.")
+    serve_worker(stop_event)
 
 if __name__ == "__main__":
     main()

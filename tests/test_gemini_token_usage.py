@@ -21,7 +21,7 @@ class GeminiTokenUsageTests(unittest.TestCase):
     def test_missing_metadata_is_unknown(self):
         self.assertIsNone(parse_token_usage({}))
 
-    def test_missing_thinking_count_defaults_to_zero(self):
+    def test_missing_thinking_count_stays_unknown(self):
         result = parse_token_usage({
             "usageMetadata": {
                 "promptTokenCount": 120,
@@ -29,7 +29,24 @@ class GeminiTokenUsageTests(unittest.TestCase):
             },
         })
 
-        self.assertEqual(result, GeminiTokenUsage(120, 80, 0))
+        self.assertEqual(result, GeminiTokenUsage(120, 80, None))
+
+    def test_partial_metadata_preserves_known_zero_and_unknown_input(self):
+        self.assertEqual(
+            parse_token_usage({"usageMetadata": {"candidatesTokenCount": 0}}),
+            GeminiTokenUsage(None, 0, None),
+        )
+
+    def test_invalid_field_does_not_discard_other_reported_counts(self):
+        self.assertEqual(
+            parse_token_usage({"usageMetadata": {
+                "promptTokenCount": True, "candidatesTokenCount": 17,
+            }}),
+            GeminiTokenUsage(None, 17, None),
+        )
+
+    def test_empty_metadata_is_unknown(self):
+        self.assertIsNone(parse_token_usage({"usageMetadata": {}}))
 
     def test_invalid_counts_are_rejected(self):
         for value in (-1, True, "100", 1.5, 1_000_000_001):

@@ -14,6 +14,23 @@ DB_PATH = Path(
 DB_PATH = (PROJECT_ROOT / DB_PATH).resolve()
 
 
+def is_transient_sqlite_error(error: BaseException) -> bool:
+    if not isinstance(error, sqlite3.OperationalError):
+        return False
+
+    code = getattr(error, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        return (code & 0xFF) in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+
+    # Some constructed exceptions and drivers omit the numeric error code.
+    message = str(error).strip().lower()
+    return message.startswith((
+        "database is locked",
+        "database table is locked",
+        "database schema is locked",
+    ))
+
+
 def begin_immediate(connection):
     for attempt in range(3):
         try:
@@ -92,6 +109,15 @@ def init_db():
                         CHECK ({column} BETWEEN 0 AND 1000000000)
                         """
                     )
+            if "generation_outcome" not in usage_columns:
+                connection.execute("""
+                    ALTER TABLE generation_usage
+                    ADD COLUMN generation_outcome TEXT NOT NULL DEFAULT 'unknown'
+                    CHECK (generation_outcome IN (
+                        'unknown', 'pending', 'saved', 'rejected',
+                        'truncated', 'invalid_response', 'failed'
+                    ))
+                """)
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS idx_generation_usage_post
                 ON generation_usage (post_id)

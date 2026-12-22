@@ -60,7 +60,7 @@ Templates or Gemini generate three drafts from stored source text. Platform vali
 4. For Mastodon, select a connected account or the configured default. Choose a future local date/time and **Schedule** the approved variant.
 5. Keep the worker running. **Refresh** to inspect jobs, history, and publication links.
 
-The dashboard shows system health, publishing totals, reconciliation, and paginated generation/publish history. Token totals cover reported attempts only; missing metadata stays unknown. Generation counts include failed attempts, and completed requests may still fail caption validation.
+The dashboard shows system health, publishing totals, reconciliation, and paginated generation/publish history. Missing token fields stay unknown; totals include reported counts only. Generation outcomes are separate from cost tracking: **saved** means captions passed validation and were stored. Older outcomes remain unknown.
 
 URL ingestion accepts static HTML, Markdown, and plain text, with public-address checks and a 1 MiB limit. `POST /posts` accepts exactly one source:
 
@@ -164,6 +164,8 @@ These are application profiles. Validation applies to generation, edits, and app
 
 Jobs snapshot approved text, adapter, account, and a stable idempotency key. Durable leases, dispatch markers, and persisted retry delays support recovery. Configuration failures remain blocked and recoverable.
 
+SQLite BUSY/LOCKED errors trigger interruptible exponential backoff, capped at 30 seconds. Other database errors stop the worker cleanly. An uncertain write after provider acceptance preserves the dispatch for reconciliation rather than resending.
+
 Ambiguous Mastodon attempts remain blocked. Negative reconciliation requires no-publication evidence for every dispatch. Positive reconciliation verifies the post ID/URL, account, original caption, and dispatch timing through Mastodon; verified evidence can override an earlier rejection. The original failure remains in audit history. Existing OAuth accounts need reconnection with `read:statuses` for followers-only verification. Legacy default-account jobs use the currently configured credentials.
 
 ## Monitoring and request tracing
@@ -207,7 +209,7 @@ flowchart LR
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **322 tests passed**. Simulated-provider tests cover verified positive reconciliation, stale snapshots, and audit preservation. Live Account #1 reconnected successfully with `read:statuses`; browser login, Gemini usage, and Mastodon publication were verified earlier.
+Latest local result: **342 tests passed**, covering worker recovery, partial token reports, and generation outcomes. Live Gemini generation saved three drafts with 180 input tokens, 81 output tokens, and unknown thinking tokens.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

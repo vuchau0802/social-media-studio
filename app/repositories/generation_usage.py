@@ -36,10 +36,12 @@ def generation_summary(
                    SUM(input_tokens),
                    SUM(output_tokens),
                    SUM(thinking_tokens),
-                   COALESCE(SUM(input_tokens IS NOT NULL), 0),
+                   COALESCE(SUM(input_tokens IS NOT NULL
+                       OR output_tokens IS NOT NULL OR thinking_tokens IS NOT NULL), 0),
                    COALESCE(SUM(
                        provider LIKE 'gemini:%'
                        AND input_tokens IS NULL
+                       AND output_tokens IS NULL AND thinking_tokens IS NULL
                    ), 0),
                    COALESCE(SUM(provider GLOB 'gemini:*'), 0)
             FROM generation_usage
@@ -132,8 +134,9 @@ def reserve_generation(
             if maximum_micro_usd and used + maximum_micro_usd > budget_micro_usd:
                 raise GenerationBudgetExceeded("Article generation budget would be exceeded.")
             cursor = connection.execute(
-                """INSERT INTO generation_usage (post_id, provider, reserved_micro_usd)
-                   VALUES (?, ?, ?)""", (post_id, provider, maximum_micro_usd),
+                """INSERT INTO generation_usage
+                   (post_id, provider, reserved_micro_usd, generation_outcome)
+                   VALUES (?, ?, ?, 'pending')""", (post_id, provider, maximum_micro_usd),
             )
             return cursor.lastrowid
 
@@ -142,8 +145,13 @@ def finish_generation(
     usage_id: int,
     *,
     actual_micro_usd: int | None = None,
-    token_usage: tuple[int, int, int] | None = None,
+    token_usage: tuple[int | None, int | None, int | None] | None = None,
+    generation_outcome: str = "unknown",
 ) -> None:
+    if generation_outcome not in {
+        "unknown", "saved", "rejected", "truncated", "invalid_response", "failed"
+    }:
+        raise ValueError("Invalid generation outcome.")
     if actual_micro_usd is not None:
         _amount(actual_micro_usd)
 
@@ -152,8 +160,10 @@ def finish_generation(
             type(token_usage) is not tuple
             or len(token_usage) != 3
             or any(
-                type(value) is not int
-                or not 0 <= value <= 1_000_000_000
+                value is not None and (
+                    type(value) is not int
+                    or not 0 <= value <= 1_000_000_000
+                )
                 for value in token_usage
             )
         ):
@@ -168,7 +178,7 @@ def finish_generation(
             row = connection.execute(
                 """
                 SELECT reserved_micro_usd, status, charged_micro_usd,
-                       input_tokens, output_tokens, thinking_tokens
+                       input_tokens, output_tokens, thinking_tokens, generation_outcome
                 FROM generation_usage
                 WHERE id = ?
                 """,
@@ -178,7 +188,7 @@ def finish_generation(
             if row is None:
                 raise LookupError("Generation usage not found.")
 
-            maximum, status, charged, *stored_tokens = row
+            maximum, status, charged, *stored_tokens, stored_outcome = row
             target_status = (
                 "uncertain"
                 if actual_micro_usd is None
@@ -190,6 +200,7 @@ def finish_generation(
                     status == target_status
                     and charged == actual_micro_usd
                     and tuple(stored_tokens) == tokens
+                    and stored_outcome == generation_outcome
                 ):
                     return
                 raise ValueError("Generation usage is already finalized.")
@@ -210,6 +221,7 @@ def finish_generation(
                     input_tokens = ?,
                     output_tokens = ?,
                     thinking_tokens = ?,
+                    generation_outcome = ?,
                     finished_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """,
@@ -217,6 +229,7 @@ def finish_generation(
                     target_status,
                     actual_micro_usd,
                     *tokens,
+                    generation_outcome,
                     usage_id,
                 ),
             )
@@ -236,6 +249,7 @@ def list_generation_usage(
         "id", "provider", "status", "created_at", "finished_at",
         "reserved_micro_usd", "charged_micro_usd",
         "input_tokens", "output_tokens", "thinking_tokens",
+        "generation_outcome",
     )
 
     with connect_db() as connection:

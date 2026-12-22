@@ -64,6 +64,7 @@ class GenerationHistoryTests(unittest.IsolatedAsyncioTestCase):
             "created_at", "finished_at",
             "reserved_micro_usd", "charged_micro_usd",
             "input_tokens", "output_tokens", "thinking_tokens",
+            "generation_outcome",
         })
         self.assertEqual(row["provider"], "gemini:test-model")
         self.assertEqual(row["status"], "completed")

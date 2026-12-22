@@ -89,6 +89,58 @@ class GeminiIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 """
             ).fetchall()
 
+    def outcome(self):
+        with database.connect_db() as connection:
+            return connection.execute(
+                "SELECT generation_outcome, input_tokens, output_tokens, thinking_tokens "
+                "FROM generation_usage ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+
+    async def test_partial_report_survives_success_and_http_history(self):
+        body = response_body(CAPTIONS)
+        body["usageMetadata"] = {"candidatesTokenCount": 17}
+        response = await self.generate(lambda request: httpx.Response(200, json=body))
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.outcome(), ("saved", None, 17, None))
+        history = await self.client.get(f"/posts/{self.post_id}/generation-history")
+        self.assertEqual(history.json()[0]["generation_outcome"], "saved")
+        summary = await self.client.get(f"/posts/{self.post_id}/generation-usage")
+        tokens = summary.json()["token_usage"]
+        self.assertIsNone(tokens["input_tokens"])
+        self.assertEqual(tokens["output_tokens"], 17)
+        self.assertIsNone(tokens["thinking_tokens"])
+        self.assertEqual(tokens["reported_generations"], 1)
+        self.assertEqual(tokens["missing_generations"], 0)
+
+    async def test_truncated_response_retains_usage_without_certain_zero_charge(self):
+        body = response_body(CAPTIONS)
+        body["candidates"][0]["finishReason"] = "MAX_TOKENS"
+        body["usageMetadata"] = {"promptTokenCount": 23, "candidatesTokenCount": 10}
+        response = await self.generate(lambda request: httpx.Response(200, json=body))
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("truncated", response.text)
+        self.assertEqual(list_variants(self.post_id), [])
+        self.assertEqual(self.outcome(), ("truncated", 23, 10, None))
+        self.assertEqual(self.usage()[0][1:], ("uncertain", None))
+
+    async def test_invalid_response_is_not_a_completed_generation(self):
+        body = response_body({"mock_x": "Incomplete response."})
+        body["usageMetadata"] = {"promptTokenCount": 23}
+        response = await self.generate(lambda request: httpx.Response(200, json=body))
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(self.outcome(), ("invalid_response", 23, None, None))
+        self.assertEqual(self.usage()[0][1:], ("uncertain", None))
+        self.assertEqual(list_variants(self.post_id), [])
+
+    async def test_storage_failure_does_not_report_saved(self):
+        with patch("app.services.variants.insert_variants", side_effect=RuntimeError("storage unavailable")):
+            with self.assertRaises(RuntimeError):
+                await self.generate(
+                    lambda request: httpx.Response(200, json=response_body(CAPTIONS))
+                )
+        self.assertEqual(self.outcome()[0], "failed")
+        self.assertEqual(list_variants(self.post_id), [])
+
     async def test_success_saves_drafts_and_records_zero_cost(self):
         response = await self.generate(
             lambda request: httpx.Response(
@@ -122,6 +174,7 @@ class GeminiIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("absent from the source", response.text)
         self.assertEqual(list_variants(self.post_id), [])
         self.assertEqual(self.usage()[0][1], "completed")
+        self.assertEqual(self.outcome()[0], "rejected")
 
     async def test_platform_violation_rejects_entire_batch(self):
         captions = {

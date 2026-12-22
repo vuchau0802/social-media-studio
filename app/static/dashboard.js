@@ -753,8 +753,9 @@ async function loadGenerationHistory(postId, offset = 0) {
         for (const row of rows.slice(0, pageSize)) {
             const card = document.createElement("article");
             card.append(
-                element("h4", `Attempt #${row.id} · ${row.status}`),
+                element("h4", `Attempt #${row.id} · ${(row.generation_outcome ?? "unknown").replaceAll("_", " ")}`),
                 element("p", row.provider, "meta"),
+                element("p", `Cost tracking: ${row.status}`, "meta"),
                 element(
                     "p",
                     `Started: ${row.created_at} UTC` +

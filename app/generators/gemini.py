@@ -8,9 +8,9 @@ from app.profiles import PROFILES
 
 @dataclass(frozen=True)
 class GeminiTokenUsage:
-    input_tokens: int
-    output_tokens: int
-    thinking_tokens: int
+    input_tokens: int | None
+    output_tokens: int | None
+    thinking_tokens: int | None
 
 
 def parse_token_usage(response: dict) -> GeminiTokenUsage | None:
@@ -25,14 +25,14 @@ def parse_token_usage(response: dict) -> GeminiTokenUsage | None:
         "candidatesTokenCount",
         "thoughtsTokenCount",
     ):
-        value = metadata.get(name, 0)
+        value = metadata.get(name)
 
         if type(value) is not int or not 0 <= value <= 1_000_000_000:
-            return None
+            value = None
 
         values.append(value)
 
-    return GeminiTokenUsage(*values)
+    return GeminiTokenUsage(*values) if any(v is not None for v in values) else None
 
 class GeminiGenerationError(RuntimeError):
     def __init__(
@@ -41,10 +41,12 @@ class GeminiGenerationError(RuntimeError):
         status_code: int = 502,
         *,
         uncertain: bool = False,
+        generation_outcome: str = "failed",
     ):
         super().__init__(message)
         self.status_code = status_code
         self.uncertain = uncertain
+        self.generation_outcome = generation_outcome
 
 
 class GeminiCaptionGenerator:
@@ -142,7 +144,9 @@ class GeminiCaptionGenerator:
                         body.extend(chunk)
                         if len(body) > 65_536:
                             raise GeminiGenerationError(
-                                "Gemini response exceeded the size limit."
+                                "Gemini response exceeded the size limit.",
+                                uncertain=True,
+                                generation_outcome="invalid_response",
                             )
 
         except httpx.TimeoutException:
@@ -169,6 +173,12 @@ class GeminiCaptionGenerator:
                 raise ValueError
 
             candidate = candidates[0]
+            if candidate.get("finishReason") == "MAX_TOKENS":
+                raise GeminiGenerationError(
+                    "Gemini response was truncated. No drafts were saved.",
+                    uncertain=True,
+                    generation_outcome="truncated",
+                )
             if candidate.get("finishReason") != "STOP":
                 raise ValueError
 
@@ -191,9 +201,11 @@ class GeminiCaptionGenerator:
             ):
                 raise ValueError
 
-        except (ValueError, KeyError, TypeError, IndexError):
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
             raise GeminiGenerationError(
-                "Gemini returned incomplete or invalid captions."
+                "Gemini returned incomplete or invalid captions.",
+                uncertain=True,
+                generation_outcome="invalid_response",
             ) from None
 
         return [
