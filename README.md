@@ -54,6 +54,8 @@ SQLite tables initialize and upgrade automatically. The default local database i
 
 Templates or Gemini generate three drafts from stored source text. Platform validation and numeric grounding apply to generation, edits, and approval; human review is still required.
 
+Gemini receives the article as untrusted JSON data. Generation, edits, and approval reject new link destinations/email addresses, unsafe URL schemes, role markers, HTML, and common instruction-override patterns. Existing source links and the saved article URL may pass. These conservative checks can require manual revision and do not detect every injection or verify factual claims.
+
 1. Save pasted Markdown or a public URL, then **Open article**.
 2. **Generate drafts**, edit captions, and **Save changes**.
 3. **Approve** or **Reject** each draft. Saving edits requires fresh approval.
@@ -215,7 +217,7 @@ flowchart LR
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **359 tests passed**, including budget reservations and authentication cooldown, concurrency, and client-isolation checks. The rebuilt dashboard loaded successfully; earlier live Gemini checks verified saved drafts and partial token reports.
+Latest local result: **380 tests passed**, including caption-safety checks during generation, editing, and approval. The rebuilt dashboard loaded successfully; earlier live checks verified Gemini token reports and Mastodon publication.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

@@ -2,6 +2,7 @@ from app.profiles import validate_variant
 from app.repositories.variants import find_variant, insert_variants, list_variants, update_variant_text
 from app.generator import generate_variants
 from app.generators.grounding import validate_numeric_grounding
+from app.generators.caption_safety import validate_caption_safety
 from app.config import load_generation_budget_micro_usd, load_generation_max_ai_attempts
 from app.config import load_gemini_billing_settings
 from app.repositories.generation_usage import reserve_generation, finish_generation
@@ -21,6 +22,9 @@ def edit_variant(variant_id: int, text: str) -> dict:
     errors = validate_variant(variant["platform"], text)
     post = require_post(variant["post_id"])
     errors.extend(validate_numeric_grounding(post["markdown"], text))
+    errors.extend(validate_caption_safety(
+        post["markdown"], text, source_url=post.get("source_url"),
+    ))
     if errors:
         raise ValueError(" ".join(errors))
 
@@ -100,6 +104,9 @@ def create_post_variants(post_id: int) -> list[dict]:
                 draft["text"],
             )
         )
+        errors.extend(validate_caption_safety(
+            post["markdown"], draft["text"], source_url=post.get("source_url"),
+        ))
 
         if errors:
             finish_generation(
