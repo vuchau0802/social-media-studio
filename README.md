@@ -78,6 +78,8 @@ Or:
 
 HTTP Basic protects the dashboard, docs, OAuth, and application endpoints; only read-only health checks are public. Missing configuration denies access, and cross-origin browser writes are blocked. Run `python -m scripts.configure_operator` to set a username and 12–256 character password, then recreate Docker containers. This is single-operator access with browser-managed credential caching; use HTTPS beyond localhost.
 
+Five failed credential submissions from one client within 60 seconds trigger a 60-second cooldown (`429` with `Retry-After`), including for valid credentials during the block. Anonymous login prompts do not consume attempts. Limits are process-local, reset on restart, and track at most 1,024 clients; a full table temporarily rejects new clients. Built-in launchers ignore forwarding headers. Multiple API processes require a shared limiter.
+
 Create `.env` without overwriting an existing file:
 
 ```powershell
@@ -213,7 +215,7 @@ flowchart LR
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **345 tests passed**, including budget rejection before dispatch and retained paid reservations after success or timeout. Live Gemini generation previously verified saved drafts and partial token reports.
+Latest local result: **359 tests passed**, including budget reservations and authentication cooldown, concurrency, and client-isolation checks. The rebuilt dashboard loaded successfully; earlier live Gemini checks verified saved drafts and partial token reports.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

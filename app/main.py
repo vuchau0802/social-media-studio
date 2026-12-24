@@ -16,6 +16,7 @@ from app.routes.oauth import router as oauth_router
 from app.routes.accounts import router as accounts_router
 from app.config import OperatorSettings
 from app.security.operator_auth import OperatorAuthMiddleware
+from app.security.auth_throttle import AuthFailureThrottle
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -35,9 +36,14 @@ def dashboard():
     return FileResponse(STATIC_DIR / "dashboard.html")
 
 
-def create_app(*, operator_settings: OperatorSettings | None = None) -> FastAPI:
+def create_app(
+    *, operator_settings: OperatorSettings | None = None,
+    auth_throttle: AuthFailureThrottle | None = None,
+) -> FastAPI:
     application = FastAPI(lifespan=lifespan)
-    application.add_middleware(OperatorAuthMiddleware, settings=operator_settings)
+    application.add_middleware(
+        OperatorAuthMiddleware, settings=operator_settings, throttle=auth_throttle,
+    )
     # Log authentication failures too, without logging credentials.
     application.add_middleware(RequestLoggingMiddleware)
     for router in (

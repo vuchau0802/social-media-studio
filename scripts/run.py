@@ -65,7 +65,7 @@ def run_application(port: int, stop_event: Event) -> int:
         api = _start_process("API", [
             sys.executable, "-m", "uvicorn", "main:app",
             "--host", "127.0.0.1", "--port", str(port),
-            "--no-access-log",
+            "--no-access-log", "--no-proxy-headers",
         ])
         print("Press Ctrl+C to stop the application.", flush=True)
 

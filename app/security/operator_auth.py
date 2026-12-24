@@ -1,6 +1,7 @@
 import base64
 import binascii
 import secrets
+from ipaddress import ip_address
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -9,6 +10,36 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import OperatorSettings, load_operator_settings
 from app.publishers.errors import ConfigurationError
+from app.security.auth_throttle import AuthFailureThrottle
+
+
+def _valid_credentials(authorizations: list[str], settings: OperatorSettings) -> bool:
+    if len(authorizations) == 1 and len(authorizations[0]) <= 8192:
+        try:
+            scheme, encoded = authorizations[0].split(" ", 1)
+            if scheme.lower() == "basic":
+                decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+                username, password = decoded.split(":", 1)
+                user_matches = secrets.compare_digest(username.encode(), settings.username.encode())
+                password_matches = secrets.compare_digest(password.encode(), settings.password.encode())
+                return user_matches and password_matches
+        except (ValueError, UnicodeError, binascii.Error):
+            pass
+    return False
+
+
+def _client_key(scope: Scope) -> str:
+    # Forwarding headers are deliberately not consulted here.
+    client = scope.get("client")
+    try:
+        address = ip_address(client[0]) if client else None
+        if address is not None:
+            # Normalize IPv4-mapped IPv6 peers into the same bucket as IPv4.
+            mapped = getattr(address, "ipv4_mapped", None)
+            return str(mapped or address)
+    except ValueError:
+        pass
+    return "unknown"
 
 
 def _origin(value: str):
@@ -31,9 +62,13 @@ def _origin(value: str):
 class OperatorAuthMiddleware:
     PUBLIC_HEALTH = frozenset({"/health", "/ready", "/worker-health"})
 
-    def __init__(self, app: ASGIApp, settings: OperatorSettings | None = None):
+    def __init__(
+        self, app: ASGIApp, settings: OperatorSettings | None = None,
+        throttle: AuthFailureThrottle | None = None,
+    ):
         self.app = app
         self.settings = settings
+        self.throttle = throttle if throttle is not None else AuthFailureThrottle()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] == "websocket":
@@ -57,18 +92,18 @@ class OperatorAuthMiddleware:
 
         headers = Headers(scope=scope)
         authorizations = headers.getlist("authorization")
-        valid = False
-        if len(authorizations) == 1 and len(authorizations[0]) <= 8192:
-            try:
-                scheme, encoded = authorizations[0].split(" ", 1)
-                if scheme.lower() == "basic":
-                    decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
-                    username, password = decoded.split(":", 1)
-                    user_matches = secrets.compare_digest(username.encode(), settings.username.encode())
-                    password_matches = secrets.compare_digest(password.encode(), settings.password.encode())
-                    valid = user_matches and password_matches
-            except (ValueError, UnicodeError, binascii.Error):
-                pass
+        valid, retry_after = self.throttle.authenticate(
+            _client_key(scope),
+            lambda: _valid_credentials(authorizations, settings),
+            count_failure=bool(authorizations),
+        )
+        if retry_after is not None:
+            await JSONResponse(
+                {"detail": "Too many authentication failures. Try again later."},
+                status_code=429,
+                headers={"Retry-After": str(retry_after), "Cache-Control": "no-store"},
+            )(scope, receive, send)
+            return
         if not valid:
             await JSONResponse(
                 {"detail": "Operator authentication required."}, status_code=401,
