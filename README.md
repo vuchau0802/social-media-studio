@@ -92,6 +92,8 @@ Keep these settings in the ignored `.env`:
 CAPTION_GENERATOR=template
 GEMINI_API_KEY=your_private_key
 GEMINI_MODEL=gemini-3.5-flash-lite
+GEMINI_BILLING_MODE=free
+GEMINI_REQUEST_RESERVATION_MICRO_USD=0
 GENERATION_BUDGET_MICRO_USD=0
 GENERATION_MAX_AI_ATTEMPTS_PER_ARTICLE=10
 ```
@@ -104,7 +106,9 @@ docker compose up --build -d
 Remove-Item Env:CAPTION_GENERATOR
 ```
 
-Use a Google Free Tier project: recorded zero costs assume that tier and cannot prevent external charges. Requests have bounded input/output, no automatic retries, and no fallback. Timeouts and server failures remain uncertain.
+Gemini requires an explicit billing mode. `free` assumes your project uses the Free Tier and requires a zero reservation. `paid` requires a positive per-request reservation; insufficient article budget returns 429 before dispatch. Unknown actual costs retain the reservation, even after saved drafts. Provider billing is not calculated or settled automatically; reservations do not guarantee a cap on external charges.
+
+Requests have bounded input/output, no automatic retries, and no fallback. Timeouts and server failures remain uncertain.
 
 Each article allows 10 Gemini attempts (configurable 1–1000), including failures across models and restarts. There is no timed reset; excess requests return 429 before contacting Gemini. Templates remain available. Budgets use integer micro-USD (1,000,000 = USD 1).
 
@@ -209,7 +213,7 @@ flowchart LR
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **342 tests passed**, covering worker recovery, partial token reports, and generation outcomes. Live Gemini generation saved three drafts with 180 input tokens, 81 output tokens, and unknown thinking tokens.
+Latest local result: **345 tests passed**, including budget rejection before dispatch and retained paid reservations after success or timeout. Live Gemini generation previously verified saved drafts and partial token reports.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

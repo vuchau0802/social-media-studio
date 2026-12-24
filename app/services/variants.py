@@ -3,6 +3,7 @@ from app.repositories.variants import find_variant, insert_variants, list_varian
 from app.generator import generate_variants
 from app.generators.grounding import validate_numeric_grounding
 from app.config import load_generation_budget_micro_usd, load_generation_max_ai_attempts
+from app.config import load_gemini_billing_settings
 from app.repositories.generation_usage import reserve_generation, finish_generation
 from app.services.posts import require_post
 from app.generators.registry import get_caption_generator
@@ -51,11 +52,18 @@ def create_post_variants(post_id: int) -> list[dict]:
     post = require_post(post_id)
     provider_name, provider = get_caption_generator()
 
-    # Templates and Gemini Free Tier are recorded at zero monetary cost.
+    reservation = 0
+    known_cost = 0
+
+    if isinstance(provider, GeminiCaptionGenerator):
+        billing = load_gemini_billing_settings()
+        reservation = billing.request_reservation_micro_usd
+        known_cost = 0 if billing.mode == "free" else None
+
     usage_id = reserve_generation(
         post_id,
         provider_name,
-        0,
+        reservation,
         load_generation_budget_micro_usd(),
         max_ai_attempts=load_generation_max_ai_attempts(),
     )
@@ -68,7 +76,7 @@ def create_post_variants(post_id: int) -> list[dict]:
     except GeminiGenerationError as error:
         finish_generation(
             usage_id,
-            actual_micro_usd=None if error.uncertain else 0,
+            actual_micro_usd=None if error.uncertain else known_cost,
             token_usage=_generation_tokens(provider),
             generation_outcome=error.generation_outcome,
         )
@@ -96,7 +104,7 @@ def create_post_variants(post_id: int) -> list[dict]:
         if errors:
             finish_generation(
                 usage_id,
-                actual_micro_usd=0,
+                actual_micro_usd=known_cost,
                 token_usage=_generation_tokens(provider),
                 generation_outcome="rejected",
             )
@@ -110,14 +118,14 @@ def create_post_variants(post_id: int) -> list[dict]:
     except Exception:
         finish_generation(
             usage_id,
-            actual_micro_usd=0,
+            actual_micro_usd=known_cost,
             token_usage=_generation_tokens(provider),
             generation_outcome="failed",
         )
         raise
     finish_generation(
         usage_id,
-        actual_micro_usd=0,
+        actual_micro_usd=known_cost,
         token_usage=_generation_tokens(provider),
         generation_outcome="saved",
     )

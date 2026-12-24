@@ -7,6 +7,7 @@ from app.generators.gemini import GeminiGenerationError
 from app.publishers.errors import ConfigurationError
 from app.repositories.generation_usage import (
     GenerationAttemptLimitExceeded,
+    GenerationBudgetExceeded,
 )
 
 router = APIRouter(tags=["variants"])
@@ -15,7 +16,10 @@ router = APIRouter(tags=["variants"])
 def create_variants(post_id: int):
     try:
         return create_post_variants(post_id)
-    except GenerationAttemptLimitExceeded as error:
+    except (
+        GenerationAttemptLimitExceeded,
+        GenerationBudgetExceeded,
+    ) as error:
         raise HTTPException(
             status_code=429,
             detail=str(error),

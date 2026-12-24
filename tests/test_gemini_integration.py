@@ -7,7 +7,7 @@ from unittest.mock import patch
 import httpx
 
 from app import database
-from app.config import GeminiSettings
+from app.config import GeminiBillingSettings, GeminiSettings
 from app.generators.gemini import GeminiCaptionGenerator
 from auth_support import app, TEST_AUTH
 from app.publishers.errors import ConfigurationError
@@ -44,12 +44,83 @@ class GeminiIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.post_id = insert_post("Lessons from reliable publishing.")
         self.requests = []
 
+        billing_patch = patch(
+            "app.services.variants.load_gemini_billing_settings",
+            return_value=GeminiBillingSettings("free", 0),
+        )
+        self.billing = billing_patch.start()
+        self.addCleanup(billing_patch.stop)
+
         budget_patch = patch(
             "app.services.variants.load_generation_budget_micro_usd",
             return_value=0,
         )
         budget_patch.start()
         self.addCleanup(budget_patch.stop)
+
+    async def test_paid_budget_blocks_request_before_dispatch(self):
+        self.billing.return_value = GeminiBillingSettings("paid", 50)
+
+        # setUp configures an article budget of zero.
+        response = await self.generate(
+            lambda request: httpx.Response(200, json=response_body(CAPTIONS))
+        )
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.usage(), [])
+        self.assertEqual(list_variants(self.post_id), [])
+
+    async def test_paid_success_retains_unknown_cost_reservation(self):
+        self.billing.return_value = GeminiBillingSettings("paid", 50)
+
+        with patch(
+            "app.services.variants.load_generation_budget_micro_usd",
+            return_value=50,
+        ):
+            response = await self.generate(
+                lambda request: httpx.Response(200, json=response_body(CAPTIONS))
+            )
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(self.outcome()[0], "saved")
+            self.assertEqual(self.usage()[0][1:], ("uncertain", None))
+
+            # Unknown actual cost continues to occupy the entire budget.
+            blocked = await self.generate(
+                lambda request: httpx.Response(200, json=response_body(CAPTIONS))
+            )
+
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(len(self.requests), 1)
+        with database.connect_db() as connection:
+            reserved, charged = connection.execute(
+                "SELECT reserved_micro_usd, charged_micro_usd FROM generation_usage"
+            ).fetchone()
+        self.assertEqual(reserved, 50)
+        self.assertIsNone(charged)
+
+    async def test_paid_timeout_retains_reservation(self):
+        self.billing.return_value = GeminiBillingSettings("paid", 50)
+
+        def timeout(request):
+            raise httpx.ReadTimeout("simulated timeout", request=request)
+
+        with patch(
+            "app.services.variants.load_generation_budget_micro_usd",
+            return_value=50,
+        ):
+            response = await self.generate(timeout)
+
+        self.assertEqual(response.status_code, 504)
+        self.assertEqual(list_variants(self.post_id), [])
+        with database.connect_db() as connection:
+            reserved, charged, status = connection.execute(
+                "SELECT reserved_micro_usd, charged_micro_usd, status "
+                "FROM generation_usage"
+            ).fetchone()
+        self.assertEqual(reserved, 50)
+        self.assertIsNone(charged)
+        self.assertEqual(status, "uncertain")
 
     async def asyncSetUp(self):
         self.client = httpx.AsyncClient(

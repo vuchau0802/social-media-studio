@@ -291,3 +291,46 @@ def load_generation_max_ai_attempts() -> int:
         )
 
     return int(raw)
+
+@dataclass(frozen=True)
+class GeminiBillingSettings:
+    mode: str
+    request_reservation_micro_usd: int
+
+
+def load_gemini_billing_settings() -> GeminiBillingSettings:
+    values = {**dotenv_values(ENV_PATH), **os.environ}
+
+    mode = (values.get("GEMINI_BILLING_MODE") or "").strip()
+    raw = (
+        values.get("GEMINI_REQUEST_RESERVATION_MICRO_USD") or ""
+    ).strip()
+
+    if mode not in {"free", "paid"}:
+        raise ConfigurationError(
+            "Declare GEMINI_BILLING_MODE as free or paid."
+        )
+
+    if (
+        not raw.isascii()
+        or not raw.isdigit()
+        or len(raw) > 12
+    ):
+        raise ConfigurationError(
+            "Gemini request reservation must be a non-negative "
+            "integer of at most 12 digits."
+        )
+
+    reservation = int(raw)
+
+    if mode == "free" and reservation != 0:
+        raise ConfigurationError(
+            "Free mode requires a zero reservation."
+        )
+
+    if mode == "paid" and reservation == 0:
+        raise ConfigurationError(
+            "Paid mode requires a positive request reservation."
+        )
+
+    return GeminiBillingSettings(mode, reservation)
