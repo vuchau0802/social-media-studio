@@ -140,7 +140,20 @@ class DashboardWorkflowTests(unittest.TestCase):
                 expect(page.locator("#save-message")).to_have_text("Article #1 saved.")
                 page.locator("#articles").get_by_role("button", name="Open article").click()
                 expect(page.locator("#generate-drafts")).to_be_enabled()
+                pending_usage = []
+
+                def hold_usage(route):
+                    pending_usage.append(route)
+                    page.evaluate("window.generationUsagePending = true")
+
+                page.route("**/posts/1/generation-usage", hold_usage)
                 page.locator("#generate-drafts").click()
+                page.wait_for_function("window.generationUsagePending === true")
+                # Review controls must not appear while generation is still busy.
+                expect(page.locator("#drafts > article")).to_have_count(0)
+                expect(page.locator("#generate-drafts")).to_be_disabled()
+                pending_usage[0].continue_()
+                page.unroute("**/posts/1/generation-usage", hold_usage)
                 expect(page.locator("#drafts > article")).to_have_count(3)
 
                 card = page.locator("#drafts > article").first

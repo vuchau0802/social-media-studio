@@ -958,13 +958,11 @@ generateButton.addEventListener("click", async() => {
     draftMessage.className = "";
     draftMessage.textContent = "Generating drafts…";
 
+    let drafts = null;
     try {
-        const drafts = await requestJson(
+        drafts = await requestJson(
             `/posts/${selectedArticleId}/variants`, { method: "POST" },
         );
-
-        renderDrafts(drafts);
-        draftMessage.textContent = `Generated ${drafts.length} platform drafts.`;
     } catch (error) {
         draftMessage.textContent =
             `${error.message} Reopen the article to check saved drafts before retrying.`;
@@ -972,6 +970,10 @@ generateButton.addEventListener("click", async() => {
     } finally {
         await loadGenerationUsage(selectedArticleId);
         detailBusy = false;
+        if (drafts !== null) {
+            renderDrafts(drafts);
+            draftMessage.textContent = `Generated ${drafts.length} platform drafts.`;
+        }
     }
 });
 
