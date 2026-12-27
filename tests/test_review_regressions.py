@@ -24,7 +24,7 @@ from app.publishers.errors import (
 )
 from app.publishers.mastodon import MastodonPublisher
 from app.publishers.mock import MockXPublisher
-from app.repositories.jobs import insert_job, reconcile_job
+from app.repositories.jobs import insert_job, reconcile_job, resume_blocked_job
 from app.repositories.worker import claim_due_job, finish_attempt, mark_dispatch_started
 from app.worker import main as worker_main, run_once, serve_worker
 from app.repositories.heartbeats import (
@@ -222,8 +222,9 @@ class ReviewRegressionTests(DatabaseFixture, unittest.TestCase):
         self.assertIsNotNone(claim_due_job())
         self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "processing")
 
-    def test_configuration_outage_does_not_exhaust_publish_attempts(self):
-        for _ in range(6):
+    def test_configuration_outage_pauses_then_recovers_with_original_job(self):
+        original_key = self.row("SELECT idempotency_key FROM publish_jobs")[0]
+        for _ in range(5):
             with patch("app.worker.get_publisher", side_effect=ConfigurationError("Missing token.")):
                 self.assertTrue(run_once())
             self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "blocked_configuration")
@@ -232,9 +233,16 @@ class ReviewRegressionTests(DatabaseFixture, unittest.TestCase):
             )[0], 0)
             self.make_due()
 
+        with patch("app.worker.get_publisher") as lookup:
+            self.assertFalse(run_once())
+        lookup.assert_not_called()
+        self.assertEqual(self.row("SELECT COUNT(*) FROM job_retry_state")[0], 0)
+        resume_blocked_job(1)
         with patch("app.worker.get_publisher", return_value=MockXPublisher()):
             self.assertTrue(run_once())
         self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "published")
+        self.assertEqual(self.row("SELECT idempotency_key FROM publish_jobs")[0], original_key)
+        self.assertEqual(self.row("SELECT COUNT(*) FROM job_retry_resets")[0], 1)
 
     def test_long_retry_after_is_persisted_and_survives_old_attempt_time(self):
         publisher = Mock()

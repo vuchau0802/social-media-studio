@@ -5,35 +5,35 @@ Turn stored Markdown or a public article URL into platform drafts. A person revi
 
 ## Layers and constraints
 - Routes handle HTTP; services enforce workflows; repositories access SQLite.
-- Generators use local templates or Gemini. All drafts pass platform validation and numeric presence checks before saving; these checks do not prove factual meaning.
+- Templates or Gemini produce drafts. Generation, edits, and approval check platform limits, numeric presence, links, and instruction-like content; human review remains required.
 - Mock X: 280 characters, 2 hashtags, 1 exclamation mark. Mock LinkedIn: 600/3/0. Mastodon: 400/3/2.
 - Editing requires fresh approval. Only approved variants can be scheduled; scheduled content is locked.
 - Publisher adapters share `publish(text, idempotency_key)`: Mock X and Mock LinkedIn store previews; Mastodon publishes through a real account.
 
 ## Data
 - `posts`, `variants`: stored source, optional source URL, captions, and review status.
-- `generation_usage`: provider/model, cost reservations, attempt status, and nullable token counts. A transactional per-article Gemini cap includes failed attempts and survives restarts.
+- `generation_usage`: model/rate snapshots, reservations, cost estimates, separate generation outcomes, and nullable token counts. Transactional article limits include failed attempts and survive restarts.
 - `publish_jobs`, `job_publishers`: approved text, UTC slot, stable key, selected account, and adapter snapshot.
 - `job_leases`, `publish_attempts`, `job_reconciliations`: worker ownership, outcomes, and manual resolution. `mock_publications` stores previews; `worker_heartbeats` supports monitoring.
-- `connected_accounts`, `oauth_flows`: encrypted authorization and revocation state; expiring browser-bound OAuth state and PKCE verifier.
+- `connected_accounts`, `oauth_flows`: encrypted authorization and expiring browser-bound OAuth/PKCE state. Retry/reset tables retain revocation leases, attempt limits, cooldowns, and resume audit; `job_retry_resets` records publishing retry cycles.
 
 ## API
 - `POST /posts`: ingest exactly one URL or Markdown source. Generation reads the stored source.
 - `/posts/{id}/variants`, `/variants/{id}`: generate, list, edit, review, and schedule.
 - `/posts/{id}/generation-usage` and `/generation-history`: article usage and paginated attempts.
-- `/oauth/mastodon/start`, `/oauth/mastodon/callback`, `/accounts`: connect, list, and disconnect accounts.
-- `/publish-jobs`, `/publish-history`, `/publish-summary`: operations and reconciliation. `/health`, `/ready`, `/worker-health`: monitoring. Exact routes are listed in README and `/docs`.
+- `/oauth/mastodon/start`, `/oauth/mastodon/callback`, `/accounts`: connect, list, disconnect, and resume paused revocation.
+- `/publish-jobs`, `/publish-history`, `/publish-summary`: operations, reconciliation, and paused-job resume. `/health`, `/ready`, `/worker-health`: monitoring. Exact routes are in `/docs`.
 
 ## Reliability and security
-Single-operator HTTP Basic authentication protects application routes, docs, and static assets. Missing configuration fails closed; only read-only health checks are public. Browser writes require the same origin. Credentials come from ignored `.env` or environment variables; public deployments require HTTPS.
+Single-operator HTTP Basic protects application routes, docs, and assets; only read-only health checks are public. Five failed credential submissions per client within a minute trigger a one-minute, process-local cooldown. Browser writes require the same origin. Credentials use ignored `.env` or environment variables; public deployments require HTTPS.
 
-SQLite uses WAL, bounded lock retries, and transactional leases. Workers record dispatch before provider calls, reuse stable keys, and respect persisted retry delays. Ambiguous Mastodon outcomes require reconciliation before another send; unavailable configuration blocks the job. Shutdown is cooperative, and the local launcher supervises workers.
+SQLite uses WAL, lock backoff, and transactional leases. Workers persist dispatch and retry timing. Job configuration/infrastructure failures allow five attempts per 30-minute cycle, then pause; audited resume retains the job/key. Ambiguous Mastodon dispatches require reconciliation. Shutdown is cooperative; the local launcher supervises workers.
 
 Positive Mastodon reconciliation performs read-only provider checks outside the database transaction, then rechecks job/attempt snapshots before committing. Server, account, source text, URL, and timing must match. Verified evidence may override a prior rejection; original failure fields are preserved separately from success.
 
-OAuth uses single-use state, browser binding, and S256 PKCE. Account tokens use AES-256-GCM with random nonces and account-bound context. Disconnect disables new dispatch before remote revocation; failures remain retryable. Logs omit credentials and request content. Secrets stay in ignored `.env`; examples contain no keys.
+OAuth uses single-use browser-bound state and S256 PKCE. Tokens use AES-256-GCM with random nonces and account-bound context. Disconnect disables dispatch before remote revocation. Leases serialize revocation; retries are capped at five per 30-minute cycle, and permanent errors pause immediately. Audited resume respects provider cooldowns. Logs omit credentials and request content.
 
-Gemini costs are recorded as zero for a Free Tier project; the app cannot enforce the external billing tier. Missing usage metadata remains unknown. No automatic generation retry or provider fallback occurs.
+Gemini requires explicit free/paid configuration. Paid estimates use snapshotted rates and reported input, cached-input, output, and thinking tokens. Sufficient reports settle reservations; incomplete reports stay reserved, and overruns are recorded in full. Estimates are not invoice data. Source text is untrusted JSON; output checks are conservative. Generation has no automatic retry or fallback.
 
 ## Non-goal
 Analytics, engagement tracking, and real X/LinkedIn publishing.

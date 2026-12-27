@@ -1,16 +1,26 @@
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Path, Query
 
 from app.repositories.history import list_publish_history
 from app.repositories.mock_publications import find_publication
-from app.repositories.jobs import get_publish_summary, list_jobs
+from app.repositories.jobs import get_publish_summary, list_jobs, resume_blocked_job
 from app.services.reconciliation import reconcile_publication
 from app.publishers.mastodon_verification import PublicationVerificationError
 from app.publishers.errors import ConfigurationError
 from app.schemas import JobReconciliation
 
 router = APIRouter(tags=["publishing"])
+
+
+@router.post("/publish-jobs/{job_id}/resume")
+def resume_publish_job(job_id: int = Path(gt=0)):
+    try:
+        return resume_blocked_job(job_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
 
 @router.get("/publish-summary")
 def publish_summary():

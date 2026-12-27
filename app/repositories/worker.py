@@ -12,6 +12,19 @@ from app.services.retry_policy import (
 from app.publishers.errors import ConfigurationError
 from app.repositories.publication_safety import has_unresolved_mastodon_dispatch
 
+
+def _blocked_attempt_stats(connection, job_id: int, current_attempt_id: int = -1):
+    return connection.execute(
+        """SELECT COUNT(*), MIN(started_at),
+                  COALESCE(SUM(failure_kind IN ('configuration', 'infrastructure')), 0)
+           FROM publish_attempts
+           WHERE job_id = ?
+             AND id > COALESCE((SELECT MAX(after_attempt_id) FROM job_retry_resets WHERE job_id = ?), 0)
+             AND (failure_kind IN ('configuration', 'infrastructure') OR id = ?
+                  OR (failure_kind IS NULL AND outcome IN ('started', 'interrupted')))""",
+        (job_id, job_id, current_attempt_id),
+    ).fetchone()
+
 def claim_due_job(lease_seconds: int = 60) -> dict | None:
     if lease_seconds <= 0:
         raise ValueError("Lease duration must be positive.")
@@ -24,6 +37,27 @@ def claim_due_job(lease_seconds: int = 60) -> dict | None:
 
             now = datetime.now(timezone.utc)
             now_text = now.isoformat(timespec="microseconds")
+
+            # Paused jobs are not eligible for claiming, but unresolved real
+            # dispatches must still be classified for provider reconciliation.
+            ambiguous = connection.execute(
+                """UPDATE publish_jobs AS jobs SET status = 'needs_reconciliation'
+                   WHERE jobs.status = 'blocked_configuration'
+                     AND COALESCE((SELECT adapter FROM job_publishers WHERE job_id = jobs.id), jobs.platform) = 'mastodon'
+                     AND EXISTS (
+                         SELECT 1 FROM publish_attempts AS attempts
+                         WHERE attempts.job_id = jobs.id AND attempts.dispatch_started_at IS NOT NULL
+                           AND NOT (attempts.outcome = 'failed' AND attempts.publication_excluded = 1)
+                     )
+                   RETURNING id"""
+            ).fetchall()
+            for row in ambiguous:
+                connection.execute(
+                    "UPDATE publish_attempts SET outcome = 'interrupted', finished_at = ? "
+                    "WHERE job_id = ? AND outcome = 'started'", (now_text, row[0]),
+                )
+                connection.execute("DELETE FROM job_leases WHERE job_id = ?", (row[0],))
+                connection.execute("DELETE FROM job_retry_state WHERE job_id = ?", (row[0],))
 
             job = connection.execute(
                 """
@@ -42,7 +76,8 @@ def claim_due_job(lease_seconds: int = 60) -> dict | None:
                   )
                   AND variants.status IN ('approved', 'published')
                   AND (
-                      jobs.status IN ('pending', 'blocked_configuration')
+                      jobs.status = 'pending'
+                      OR (jobs.status = 'blocked_configuration' AND retries.job_id IS NOT NULL)
                       OR (
                           jobs.status = 'processing'
                           AND (
@@ -74,10 +109,17 @@ def claim_due_job(lease_seconds: int = 60) -> dict | None:
             first_started_at = attempt_stats[1]
             limit_error = None
             recovery_state = "failed"
+            blocked_count, blocked_first, blocked_seen = _blocked_attempt_stats(connection, job["id"])
 
             if job["adapter"] == "mastodon" and has_unresolved_mastodon_dispatch(connection, job["id"]):
                 recovery_state = "needs_reconciliation"
                 limit_error = "Provider outcome unknown after dispatch. Reconcile before retrying."
+            elif (job["status"] == "blocked_configuration" or (job["status"] == "processing" and blocked_seen)) and (
+                blocked_count >= MAX_ATTEMPTS or
+                (blocked_first is not None and now >= datetime.fromisoformat(blocked_first) + RETRY_WINDOW)
+            ):
+                recovery_state = "blocked_configuration"
+                limit_error = "Configuration retries paused. Correct settings and explicitly resume this job."
             elif attempt_count >= MAX_ATTEMPTS:
                 limit_error = "Maximum publish attempts reached."
             elif first_started_at is not None and not job["safe_to_retry"]:
@@ -235,8 +277,8 @@ def finish_attempt(
                     first_started_at = datetime.fromisoformat(attempt_stats[1])
                 attempt_count = max(1, attempt_stats[0])
                 if failure_kind in {"configuration", "infrastructure"}:
-                    first_started_at = now_datetime
-                    attempt_count = 1
+                    attempt_count, first, _ = _blocked_attempt_stats(connection, job["id"], job["attempt_id"])
+                    first_started_at = datetime.fromisoformat(first)
 
                 try:
                     retry_at = next_retry_at(
@@ -244,7 +286,7 @@ def finish_attempt(
                         attempt_count=attempt_count,
                         requested_delay=retry_after_seconds,
                         now=now_datetime,
-                        safe_to_retry=safe_to_retry,
+                        safe_to_retry=False if failure_kind in {"configuration", "infrastructure"} else safe_to_retry,
                     )
                 except RetryLimitExceeded as limit:
                     error = f"{limit} {error}" if error else str(limit)

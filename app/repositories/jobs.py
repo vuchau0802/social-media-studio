@@ -352,6 +352,46 @@ def list_jobs(
 
     return [dict(row) for row in rows]
 
+def resume_blocked_job(job_id: int) -> dict:
+    with connect_db() as connection:
+        connection.row_factory = sqlite3.Row
+        with connection:
+            begin_immediate(connection)
+            job = connection.execute("SELECT * FROM publish_jobs WHERE id = ?", (job_id,)).fetchone()
+            if job is None:
+                raise LookupError("Publish job not found.")
+            if job["status"] != "blocked_configuration" or connection.execute(
+                "SELECT 1 FROM job_retry_state WHERE job_id = ?", (job_id,),
+            ).fetchone():
+                raise RuntimeError("Only paused configuration retries can be resumed.")
+            if has_unresolved_mastodon_dispatch(connection, job_id) or connection.execute(
+                "SELECT 1 FROM publish_attempts WHERE job_id = ? AND outcome = 'success'", (job_id,),
+            ).fetchone():
+                raise RuntimeError("Reconcile the provider outcome before resuming this job.")
+            now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            if connection.execute(
+                "SELECT 1 FROM job_leases WHERE job_id = ? AND expires_at > ?", (job_id, now),
+            ).fetchone():
+                raise RuntimeError("A worker still owns this job.")
+            variant = connection.execute("SELECT status FROM variants WHERE id = ?", (job["variant_id"],)).fetchone()
+            if variant is None or variant[0] != "approved":
+                raise RuntimeError("The variant must still be approved.")
+            if job["account_id"] is not None:
+                account = connection.execute("SELECT connection_status FROM connected_accounts WHERE id = ?", (job["account_id"],)).fetchone()
+                if account is None or account[0] != "active":
+                    raise RuntimeError("Reconnect the publishing account before resuming.")
+            last_attempt = connection.execute(
+                "SELECT COALESCE(MAX(id), 0) FROM publish_attempts WHERE job_id = ?", (job_id,),
+            ).fetchone()[0]
+            connection.execute(
+                "INSERT INTO job_retry_resets (job_id, after_attempt_id, resumed_at) VALUES (?, ?, ?)",
+                (job_id, last_attempt, now),
+            )
+            connection.execute("DELETE FROM job_leases WHERE job_id = ?", (job_id,))
+            connection.execute("UPDATE publish_jobs SET status = 'pending' WHERE id = ?", (job_id,))
+            return {"id": job_id, "status": "pending", "idempotency_key": job["idempotency_key"]}
+
+
 def get_publish_summary() -> dict:
     counts = {
         "pending": 0,

@@ -16,6 +16,7 @@ from app.repositories.accounts import (
     save_account,
 )
 from app.security.token_cipher import TokenCipher
+from app.repositories.revocation_retries import RevocationRetryBlocked
 
 
 class AccountRepositoryTests(unittest.TestCase):
@@ -206,12 +207,11 @@ class AccountRepositoryTests(unittest.TestCase):
     def test_revocation_retries_and_completion_are_idempotent(self):
         account = self.save()
         first = begin_account_revocation(account["id"])
-        retry = begin_account_revocation(account["id"])
-
-        self.assertEqual(first, retry)
+        with self.assertRaises(RevocationRetryBlocked):
+            begin_account_revocation(account["id"])
 
         completed = finish_account_revocation(first)
-        repeated = finish_account_revocation(retry)
+        repeated = finish_account_revocation(first)
 
         self.assertEqual(completed, repeated)
         self.assertIsNone(begin_account_revocation(account["id"]))

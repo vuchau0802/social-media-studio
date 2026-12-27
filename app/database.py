@@ -280,6 +280,14 @@ def init_db():
                     last_seen REAL NOT NULL
                 )
             """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS job_retry_resets (
+                    id INTEGER PRIMARY KEY,
+                    job_id INTEGER NOT NULL REFERENCES publish_jobs(id),
+                    after_attempt_id INTEGER NOT NULL,
+                    resumed_at TEXT NOT NULL
+                )
+            """)
 
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS connected_accounts (
@@ -339,3 +347,40 @@ def init_db():
                         )
                     )
                 """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS account_revocation_retries (
+                    account_id INTEGER PRIMARY KEY REFERENCES connected_accounts(id) ON DELETE CASCADE,
+                    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+                    first_started_at TEXT NOT NULL,
+                    next_attempt_at TEXT,
+                    lease_token TEXT,
+                    lease_expires_at TEXT,
+                    paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+                    failure_kind TEXT,
+                    provider_not_before TEXT
+                )
+            """)
+            revocation_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(account_revocation_retries)")
+            }
+            if "provider_not_before" not in revocation_columns:
+                connection.execute("ALTER TABLE account_revocation_retries ADD COLUMN provider_not_before TEXT")
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS account_revocation_resets (
+                    id INTEGER PRIMARY KEY,
+                    account_id INTEGER NOT NULL REFERENCES connected_accounts(id) ON DELETE CASCADE,
+                    attempts_before INTEGER NOT NULL,
+                    resumed_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS account_revocation_attempts (
+                    id INTEGER PRIMARY KEY,
+                    account_id INTEGER NOT NULL REFERENCES connected_accounts(id) ON DELETE CASCADE,
+                    lease_token TEXT NOT NULL UNIQUE,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    outcome TEXT NOT NULL DEFAULT 'started',
+                    failure_kind TEXT
+                )
+            """)

@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -24,6 +25,7 @@ from app.services.account_revocation import (
     AccountRevocationError,
     revoke_connected_account,
 )
+from app.repositories.revocation_retries import resume_account_revocation
 
 
 class AccountRevocationServiceTests(unittest.TestCase):
@@ -99,6 +101,21 @@ class AccountRevocationServiceTests(unittest.TestCase):
                 (self.account["id"],),
             ).fetchone()[0]
 
+    def allow_retry(self):
+        with database.connect_db() as connection:
+            paused = connection.execute(
+                "SELECT paused FROM account_revocation_retries WHERE account_id = ?", (self.account["id"],),
+            ).fetchone()
+        if paused and paused[0]:
+            resume_account_revocation(self.account["id"])
+        with database.connect_db() as connection:
+            with connection:
+                connection.execute(
+                    "UPDATE account_revocation_retries SET next_attempt_at = ?, provider_not_before = ? WHERE account_id = ?",
+                    ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),
+                     (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(), self.account["id"]),
+                )
+
     def test_success_clears_token_and_repeat_needs_no_credentials(self):
         result = self.revoke()
 
@@ -115,6 +132,7 @@ class AccountRevocationServiceTests(unittest.TestCase):
 
         for status in (302, 403, 429, 500):
             with self.subTest(status=status):
+                self.allow_retry()
                 def reject(request):
                     self.requests.append(request)
                     self.assertEqual(request.url.host, "example.social")
@@ -148,6 +166,7 @@ class AccountRevocationServiceTests(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 504)
         self.assertNotIn("private-network-details", str(caught.exception))
         self.assertEqual(self.stored_token(), original)
+        self.allow_retry()
         self.assertEqual(self.revoke()["connection_status"], "revoked")
 
     def test_missing_configuration_or_wrong_key_keeps_account_disabled(self):
@@ -164,6 +183,7 @@ class AccountRevocationServiceTests(unittest.TestCase):
         self.cipher_loader.return_value = TokenCipher(
             AESGCM.generate_key(bit_length=256)
         )
+        self.allow_retry()
 
         with self.assertRaises(AccountRevocationError):
             self.revoke()
@@ -203,6 +223,12 @@ class AccountRevocationServiceTests(unittest.TestCase):
 
     def test_stale_completion_preserves_reconnected_credentials(self):
         def provider(request):
+            with database.connect_db() as connection:
+                with connection:
+                    connection.execute(
+                        "UPDATE account_revocation_retries SET lease_expires_at = ?",
+                        ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),),
+                    )
             other = begin_account_revocation(self.account["id"])
             finish_account_revocation(other)
             self.save(token="replacement-token")

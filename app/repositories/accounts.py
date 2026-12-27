@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from app.database import begin_immediate, connect_db
 from app.security.token_cipher import TokenCipher
+from app.repositories.revocation_retries import claim_revocation_retry, revocation_status
 
 _PUBLIC_COLUMNS = (
     "id, platform, server_url, provider_account_id, username, "
@@ -22,6 +23,7 @@ class AccountRevocation:
     server_url: str
     provider_account_id: str
     encrypted_token: str = field(repr=False)
+    attempt_token: str | None = field(default=None, repr=False)
 
 
 def _token_context(server_url: str, provider_account_id: str) -> str:
@@ -75,6 +77,10 @@ def save_account(
                 """,
                 (server_url, provider_account_id, username, encrypted, now),
             ).fetchall()
+            if rows:
+                connection.execute(
+                    "DELETE FROM account_revocation_retries WHERE account_id = ?", (rows[0]["id"],),
+                )
 
     if not rows:
         raise AccountLifecycleConflict(
@@ -99,8 +105,9 @@ def list_accounts(*, limit: int = 20, offset: int = 0) -> list[dict]:
             """,
             (limit, offset),
         ).fetchall()
+        result = [{**dict(row), **revocation_status(connection, row["id"])} for row in rows]
 
-    return [dict(row) for row in rows]
+    return result
 
 
 def load_account_token(account_id: int, *, cipher: TokenCipher) -> str:
@@ -162,6 +169,8 @@ def begin_account_revocation(account_id: int) -> AccountRevocation | None:
             if account["connection_status"] == "revoked":
                 return None
 
+            attempt_token = claim_revocation_retry(connection, account_id, datetime.now(timezone.utc))
+
             connection.execute(
                 """
                 UPDATE connected_accounts
@@ -176,6 +185,7 @@ def begin_account_revocation(account_id: int) -> AccountRevocation | None:
                 server_url=account["server_url"],
                 provider_account_id=account["provider_account_id"],
                 encrypted_token=account["encrypted_token"],
+                attempt_token=attempt_token,
             )
 
 
@@ -208,12 +218,28 @@ def finish_account_revocation(revocation: AccountRevocation) -> dict:
                 WHERE id = ?
                   AND connection_status = 'revocation_pending'
                   AND encrypted_token = ?
+                  AND EXISTS (
+                      SELECT 1 FROM account_revocation_retries
+                      WHERE account_id = connected_accounts.id AND lease_token = ?
+                        AND lease_expires_at > ?
+                  )
                 RETURNING {_PUBLIC_COLUMNS}
                 """,
-                (revocation.account_id, revocation.encrypted_token),
+                (revocation.account_id, revocation.encrypted_token, revocation.attempt_token,
+                 datetime.now(timezone.utc).isoformat()),
             ).fetchall()
 
             if rows:
+                now = datetime.now(timezone.utc).isoformat()
+                connection.execute(
+                    "UPDATE account_revocation_retries SET lease_token = NULL, lease_expires_at = NULL, "
+                    "next_attempt_at = NULL, paused = 0, failure_kind = NULL WHERE account_id = ?",
+                    (revocation.account_id,),
+                )
+                connection.execute(
+                    "UPDATE account_revocation_attempts SET outcome = 'success', finished_at = ? "
+                    "WHERE lease_token = ?", (now, revocation.attempt_token),
+                )
                 return dict(rows[0])
 
             account = connection.execute(

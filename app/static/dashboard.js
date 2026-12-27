@@ -60,6 +60,19 @@ function render(kind, rows) {
             kind === "jobs" && ["failed", "needs_reconciliation", "blocked_configuration"].includes(row.status)
         ) {
             addReconciliationForm(card, row);
+            if (row.status === "blocked_configuration") {
+                card.append(element("p", row.next_attempt_at
+                    ? `Next configuration retry: ${new Date(row.next_attempt_at).toLocaleString()}`
+                    : "Configuration retries paused. Correct settings before resuming.", "meta"));
+                if (!row.next_attempt_at) {
+                    const resume = element("button", "Resume publishing retries");
+                    resume.type = "button";
+                    resume.addEventListener("click", () => resumeRetryCycle(
+                        `/publish-jobs/${row.id}/resume`, resume, "message", ["jobs", "history"],
+                    ));
+                    card.append(resume);
+                }
+            }
         }
 
         if (kind === "history") {
@@ -79,12 +92,21 @@ function render(kind, rows) {
             const status = row.connection_status;
             card.append(element("p", `Status: ${status.replaceAll("_", " ")}`, "meta"));
             if (status === "active" || status === "revocation_pending") {
+                if (status === "revocation_pending") {
+                    card.append(element("p", `Revocation attempts: ${row.revocation_attempts ?? 0}/5 · ` +
+                        (row.revocation_paused ? "Paused" + (row.revocation_next_attempt_at
+                            ? ` · Provider cooldown: ${new Date(row.revocation_next_attempt_at).toLocaleString()}` : "") : row.revocation_next_attempt_at
+                            ? `Next retry: ${new Date(row.revocation_next_attempt_at).toLocaleString()}`
+                            : "Refresh to check progress."), "meta"));
+                }
                 const button = element("button", status === "active" ?
-                    "Disconnect" : "Retry disconnection");
+                    "Disconnect" : row.revocation_paused ? "Resume disconnection retries" : "Retry disconnection");
                 button.type = "button";
                 button.dataset.disconnectAccount = String(row.id);
                 button.disabled = disconnectingAccounts.has(row.id);
-                button.addEventListener("click", () => disconnectAccount(row));
+                button.addEventListener("click", () => row.revocation_paused
+                    ? resumeRetryCycle(`/accounts/${row.id}/revocation/resume`, button, "connection-message", ["accounts"])
+                    : disconnectAccount(row));
                 card.append(button);
             }
         }
@@ -121,6 +143,29 @@ function excludeSchedulingAccount(accountId) {
             if (option.value === String(accountId)) option.remove();
         }
         if (wasSelected) select.value = "__choose__";
+    }
+}
+
+async function resumeRetryCycle(path, button, messageId, kinds) {
+    if (!window.confirm("Resume a bounded retry cycle after correcting configuration or provider errors?")) return;
+    button.disabled = true;
+    const message = document.getElementById(messageId);
+    try {
+        await requestJson(path, { method: "POST" });
+        if (message) {
+            message.className = "";
+            message.textContent = path.startsWith("/accounts/")
+                ? "Retry cycle resumed. Click Retry disconnection when ready."
+                : "Publishing retry cycle resumed. Keep the worker running.";
+        }
+        await refresh(kinds);
+    } catch (error) {
+        if (message) {
+            message.className = "error";
+            message.textContent = error.message;
+        }
+    } finally {
+        button.disabled = false;
     }
 }
 

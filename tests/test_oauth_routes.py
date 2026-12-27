@@ -371,7 +371,12 @@ class OAuthRouteTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/accounts")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), [account])
+        self.assertEqual(response.json(), [{
+            **account,
+            "revocation_attempts": 0,
+            "revocation_next_attempt_at": None,
+            "revocation_paused": False,
+        }])
         self.assertEqual(
             set(response.json()[0]),
             {
@@ -382,6 +387,9 @@ class OAuthRouteTests(unittest.IsolatedAsyncioTestCase):
                 "username",
                 "connected_at",
                 "connection_status",
+                "revocation_attempts",
+                "revocation_next_attempt_at",
+                "revocation_paused",
             },
         )
         self.assertNotIn("private-test-token", response.text)

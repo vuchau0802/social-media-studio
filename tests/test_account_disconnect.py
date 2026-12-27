@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -130,6 +131,15 @@ class AccountDisconnectTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.provider = self.accept
+        early = await self.disconnect()
+        self.assertEqual(early.status_code, 429)
+        self.assertIn("retry-after", early.headers)
+        with database.connect_db() as connection:
+            with connection:
+                connection.execute(
+                    "UPDATE account_revocation_retries SET next_attempt_at = ?",
+                    ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),),
+                )
         retried = await self.disconnect()
 
         self.assertEqual(retried.status_code, 200)

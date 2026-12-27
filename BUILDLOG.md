@@ -36,6 +36,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 23 — authentication throttling | Added bounded per-client failure tracking and a 60-second cooldown after five failures. Disabled forwarding-header rewriting in built-in launchers. All 359 tests passed; the rebuilt dashboard loaded normally. |
 | December 23 — caption safety | Encoded source text as untrusted JSON and checked generated, edited, and approved captions for new destinations and common instruction patterns. All 380 tests passed; the rebuilt dashboard loaded normally. Human review remains required. |
 | December 23 — cost accounting | Added model-specific pricing snapshots, integer token-cost estimates, and automatic reservation settlement. Incomplete reports stay reserved; overruns are recorded in full. All 408 tests passed; the dashboard preserved legacy costs with unknown basis. |
+| December 27 — retry lifecycle | Bounded configuration and revocation retries, added persistent backoff, leases, audited resume controls, and provider cooldown protection. Fixed three compatibility regressions; all 433 tests passed. The rebuilt dashboard loaded normally. |
 
 ## Important corrections
 
@@ -54,13 +55,13 @@ Codex helped design the architecture, supplied code and commands that I applied 
 
 - Routes, services, repositories, and publisher adapters keep HTTP, workflow, storage, and provider concerns separate.
 - Jobs retain approved text, adapter and account selection, and stable idempotency keys. Missing account credentials block publication without static-token fallback. Ambiguous outcomes require reconciliation before another send.
-- Configuration failures remain recoverable; definite provider rejections respect persisted delays and attempt limits.
+- Configuration and revocation retries are bounded; explicit resume is audited and preserves publication safety and provider cooldowns.
 - Public responses omit lease tokens and account credentials. Structured logs exclude request bodies, query strings, and authorization headers.
 - Account tokens use fresh nonces and authenticated account context. Tests reject tampering, wrong keys, and ciphertext moved between accounts. Key generation preserves existing values and does not print secrets.
 - OAuth state expires after ten minutes, requires the initiating browser binding, and is consumed atomically. Tests cover replay and concurrent callbacks; PKCE matches the RFC test vector.
 
 ## Verification summary
 
-Latest local run: **408 tests passed**. Cost-accounting changes await CI; the rebuilt dashboard cost display was verified. Paid settlement uses simulated providers and rates in tests; estimates are not provider invoices. Earlier caption-safety changes passed all three CI checks.
+Latest local run: **433 tests passed**; the rebuilt dashboard loaded normally. Retry-lifecycle changes await CI. Earlier cost-accounting changes passed all three checks. Failure paths and paid settlement use simulated providers; cost estimates are not invoices.
 
 Live publishing verification: Docker job 3 used encrypted Account #1 on December 15, 2026, at 12:30 PM Central. Mastodon identified Social Media Studio OAuth with Followers visibility. [Verified post](https://techhub.social/@chautrongvu/117791745728305699).
