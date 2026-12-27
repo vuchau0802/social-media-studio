@@ -65,6 +65,8 @@ class GenerationHistoryTests(unittest.IsolatedAsyncioTestCase):
             "reserved_micro_usd", "charged_micro_usd",
             "input_tokens", "output_tokens", "thinking_tokens",
             "generation_outcome",
+            "total_tokens", "cached_input_tokens", "tool_input_tokens",
+            "usage_metadata_valid", "pricing_snapshot", "cost_basis",
         })
         self.assertEqual(row["provider"], "gemini:test-model")
         self.assertEqual(row["status"], "completed")

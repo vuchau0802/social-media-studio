@@ -296,6 +296,10 @@ def load_generation_max_ai_attempts() -> int:
 class GeminiBillingSettings:
     mode: str
     request_reservation_micro_usd: int
+    pricing_model: str | None = None
+    input_rate_micro_usd_per_million: int | None = None
+    cached_input_rate_micro_usd_per_million: int | None = None
+    output_rate_micro_usd_per_million: int | None = None
 
 
 def load_gemini_billing_settings() -> GeminiBillingSettings:
@@ -333,4 +337,21 @@ def load_gemini_billing_settings() -> GeminiBillingSettings:
             "Paid mode requires a positive request reservation."
         )
 
-    return GeminiBillingSettings(mode, reservation)
+    if mode == "free":
+        return GeminiBillingSettings(mode, reservation)
+
+    pricing_model = (values.get("GEMINI_PRICING_MODEL") or "").strip()
+    if not pricing_model or pricing_model != (values.get("GEMINI_MODEL") or "").strip():
+        raise ConfigurationError("Paid Gemini pricing must match the configured model.")
+
+    rates = []
+    for name in (
+        "GEMINI_INPUT_RATE_MICRO_USD_PER_MILLION",
+        "GEMINI_CACHED_INPUT_RATE_MICRO_USD_PER_MILLION",
+        "GEMINI_OUTPUT_RATE_MICRO_USD_PER_MILLION",
+    ):
+        value = (values.get(name) or "").strip()
+        if not value.isascii() or not value.isdigit() or len(value) > 12:
+            raise ConfigurationError("Paid Gemini requires explicit non-negative token rates.")
+        rates.append(int(value))
+    return GeminiBillingSettings(mode, reservation, pricing_model, *rates)

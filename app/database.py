@@ -100,7 +100,10 @@ def init_db():
                     "PRAGMA table_info(generation_usage)"
                 )
             }
-            for column in ("input_tokens", "output_tokens", "thinking_tokens"):
+            for column in (
+                "input_tokens", "output_tokens", "thinking_tokens",
+                "total_tokens", "cached_input_tokens", "tool_input_tokens",
+            ):
                 if column not in usage_columns:
                     connection.execute(
                         f"""
@@ -109,6 +112,13 @@ def init_db():
                         CHECK ({column} BETWEEN 0 AND 1000000000)
                         """
                     )
+            for column, definition in (
+                ("pricing_snapshot", "TEXT"),
+                ("cost_basis", "TEXT NOT NULL DEFAULT 'unknown'"),
+                ("usage_metadata_valid", "INTEGER NOT NULL DEFAULT 0 CHECK (usage_metadata_valid IN (0, 1))"),
+            ):
+                if column not in usage_columns:
+                    connection.execute(f"ALTER TABLE generation_usage ADD COLUMN {column} {definition}")
             if "generation_outcome" not in usage_columns:
                 connection.execute("""
                     ALTER TABLE generation_usage

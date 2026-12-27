@@ -758,6 +758,14 @@ async function loadGenerationHistory(postId, offset = 0) {
                 element("p", `Cost tracking: ${row.status}`, "meta"),
                 element(
                     "p",
+                    row.charged_micro_usd == null
+                        ? `Cost unknown · Reservation held: $${(row.reserved_micro_usd / 1000000).toFixed(6)}`
+                        : `Recorded cost estimate: $${(row.charged_micro_usd / 1000000).toFixed(6)} · Basis: ${(row.cost_basis ?? "unknown").replaceAll("_", " ")}` +
+                          (row.charged_micro_usd > row.reserved_micro_usd ? " · Exceeded reservation" : ""),
+                    "meta",
+                ),
+                element(
+                    "p",
                     `Started: ${row.created_at} UTC` +
                     (row.finished_at ? ` · Finished: ${row.finished_at} UTC` : ""),
                     "meta",
@@ -818,7 +826,7 @@ async function loadGenerationUsage(postId) {
         const usage = await requestJson(`/posts/${postId}/generation-usage`, { cache: "no-store" });
         if (selectedArticleId !== postId) return;
         panel.textContent = `Budget: ${usd(usage.budget_micro_usd)} · ` +
-            `Spent: ${usd(usage.spent_micro_usd)} · Reserved: ${usd(usage.reserved_micro_usd)} · ` +
+            `Estimated spent: ${usd(usage.spent_micro_usd)} · Reserved: ${usd(usage.reserved_micro_usd)} · ` +
             `Remaining: ${usd(usage.remaining_micro_usd)} · Generations: ${usage.generation_count} · ` +
             `Uncertain: ${usage.uncertain_count}`;
         const tokens = usage.token_usage;

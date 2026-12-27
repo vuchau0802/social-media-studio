@@ -35,6 +35,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 23 — budget reservations | Added explicit free/paid configuration and budget checks before Gemini dispatch. Paid reservations remain held while costs are unknown, including after success or timeout; 345 tests passed. |
 | December 23 — authentication throttling | Added bounded per-client failure tracking and a 60-second cooldown after five failures. Disabled forwarding-header rewriting in built-in launchers. All 359 tests passed; the rebuilt dashboard loaded normally. |
 | December 23 — caption safety | Encoded source text as untrusted JSON and checked generated, edited, and approved captions for new destinations and common instruction patterns. All 380 tests passed; the rebuilt dashboard loaded normally. Human review remains required. |
+| December 23 — cost accounting | Added model-specific pricing snapshots, integer token-cost estimates, and automatic reservation settlement. Incomplete reports stay reserved; overruns are recorded in full. All 408 tests passed; the dashboard preserved legacy costs with unknown basis. |
 
 ## Important corrections
 
@@ -60,6 +61,6 @@ Codex helped design the architecture, supplied code and commands that I applied 
 
 ## Verification summary
 
-Latest local run: **380 tests passed**. Caption-safety changes await CI; dashboard access was verified after rebuilding. Earlier live checks confirmed partial Gemini token reports and real Mastodon publication. Provider charges are not calculated or settled automatically.
+Latest local run: **408 tests passed**. Cost-accounting changes await CI; the rebuilt dashboard cost display was verified. Paid settlement uses simulated providers and rates in tests; estimates are not provider invoices. Earlier caption-safety changes passed all three CI checks.
 
 Live publishing verification: Docker job 3 used encrypted Account #1 on December 15, 2026, at 12:30 PM Central. Mastodon identified Social Media Studio OAuth with Followers visibility. [Verified post](https://techhub.social/@chautrongvu/117791745728305699).

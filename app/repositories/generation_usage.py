@@ -1,4 +1,11 @@
+import json
+import sqlite3
+from dataclasses import asdict
+
+from app.config import GeminiBillingSettings
 from app.database import begin_immediate, connect_db
+from app.generators.costs import calculate_gemini_cost
+from app.generators.gemini import GeminiTokenUsage
 
 
 class GenerationBudgetExceeded(ValueError):
@@ -37,11 +44,15 @@ def generation_summary(
                    SUM(output_tokens),
                    SUM(thinking_tokens),
                    COALESCE(SUM(input_tokens IS NOT NULL
-                       OR output_tokens IS NOT NULL OR thinking_tokens IS NOT NULL), 0),
+                       OR output_tokens IS NOT NULL OR thinking_tokens IS NOT NULL
+                       OR total_tokens IS NOT NULL OR cached_input_tokens IS NOT NULL
+                       OR tool_input_tokens IS NOT NULL), 0),
                    COALESCE(SUM(
                        provider LIKE 'gemini:%'
                        AND input_tokens IS NULL
                        AND output_tokens IS NULL AND thinking_tokens IS NULL
+                       AND total_tokens IS NULL AND cached_input_tokens IS NULL
+                       AND tool_input_tokens IS NULL
                    ), 0),
                    COALESCE(SUM(provider GLOB 'gemini:*'), 0)
             FROM generation_usage
@@ -95,6 +106,7 @@ def reserve_generation(
     budget_micro_usd: int,
     *,
     max_ai_attempts: int = 10,
+    billing_settings: GeminiBillingSettings | None = None,
 ) -> int:
     """Reserve a trusted provider's maximum cost before any external request."""
     _amount(maximum_micro_usd)
@@ -106,6 +118,15 @@ def reserve_generation(
         raise ValueError("AI attempt limit must be an integer from 1 to 1000.")
     if not provider.strip():
         raise ValueError("Provider is required.")
+    snapshot = None
+    if billing_settings is not None:
+        if billing_settings.mode not in {"free", "paid"}:
+            raise ValueError("Invalid billing mode.")
+        if billing_settings.request_reservation_micro_usd != maximum_micro_usd:
+            raise ValueError("Billing reservation does not match the request.")
+        if billing_settings.pricing_model and provider != f"gemini:{billing_settings.pricing_model}":
+            raise ValueError("Pricing model does not match the provider.")
+        snapshot = json.dumps(asdict(billing_settings), sort_keys=True)
     with connect_db() as connection:
         with connection:
             begin_immediate(connection)
@@ -135,8 +156,8 @@ def reserve_generation(
                 raise GenerationBudgetExceeded("Article generation budget would be exceeded.")
             cursor = connection.execute(
                 """INSERT INTO generation_usage
-                   (post_id, provider, reserved_micro_usd, generation_outcome)
-                   VALUES (?, ?, ?, 'pending')""", (post_id, provider, maximum_micro_usd),
+                   (post_id, provider, reserved_micro_usd, generation_outcome, pricing_snapshot)
+                   VALUES (?, ?, ?, 'pending', ?)""", (post_id, provider, maximum_micro_usd, snapshot),
             )
             return cursor.lastrowid
 
@@ -147,6 +168,7 @@ def finish_generation(
     actual_micro_usd: int | None = None,
     token_usage: tuple[int | None, int | None, int | None] | None = None,
     generation_outcome: str = "unknown",
+    usage_metadata: GeminiTokenUsage | None = None,
 ) -> None:
     if generation_outcome not in {
         "unknown", "saved", "rejected", "truncated", "invalid_response", "failed"
@@ -154,6 +176,25 @@ def finish_generation(
         raise ValueError("Invalid generation outcome.")
     if actual_micro_usd is not None:
         _amount(actual_micro_usd)
+
+    extra_tokens = (None, None, None)
+    metadata_valid = False
+    if usage_metadata is not None:
+        reported_tokens = (
+            usage_metadata.input_tokens, usage_metadata.output_tokens, usage_metadata.thinking_tokens,
+        )
+        if token_usage is not None and reported_tokens != token_usage:
+            raise ValueError("Token report does not match usage metadata.")
+        token_usage = reported_tokens
+        extra_tokens = (
+            usage_metadata.total_tokens, usage_metadata.cached_input_tokens, usage_metadata.tool_input_tokens,
+        )
+        if type(usage_metadata.metadata_valid) is not bool or any(
+            value is not None and (type(value) is not int or not 0 <= value <= 1_000_000_000)
+            for value in extra_tokens
+        ):
+            raise ValueError("Invalid usage metadata.")
+        metadata_valid = usage_metadata.metadata_valid
 
     if token_usage is not None:
         if (
@@ -178,7 +219,9 @@ def finish_generation(
             row = connection.execute(
                 """
                 SELECT reserved_micro_usd, status, charged_micro_usd,
-                       input_tokens, output_tokens, thinking_tokens, generation_outcome
+                       input_tokens, output_tokens, thinking_tokens, generation_outcome,
+                       total_tokens, cached_input_tokens, tool_input_tokens,
+                       usage_metadata_valid, pricing_snapshot, cost_basis
                 FROM generation_usage
                 WHERE id = ?
                 """,
@@ -188,7 +231,22 @@ def finish_generation(
             if row is None:
                 raise LookupError("Generation usage not found.")
 
-            maximum, status, charged, *stored_tokens, stored_outcome = row
+            maximum, status, charged = row[:3]
+            stored_tokens = row[3:6]
+            stored_outcome = row[6]
+            stored_extra = row[7:10]
+            stored_valid, snapshot, stored_basis = row[10:13]
+            pricing = GeminiBillingSettings(**json.loads(snapshot)) if snapshot else None
+            calculated = calculate_gemini_cost(pricing, usage_metadata) if pricing else None
+            if pricing is not None and pricing.mode == "paid":
+                # A reported cost can exceed a badly configured reservation.
+                # Record it in full; the next budget check must see the overrun.
+                actual_micro_usd = calculated
+            basis = (
+                "token_estimate" if calculated is not None else
+                "unknown" if actual_micro_usd is None else
+                "free_tier" if pricing is not None and pricing.mode == "free" else "recorded"
+            )
             target_status = (
                 "uncertain"
                 if actual_micro_usd is None
@@ -201,6 +259,9 @@ def finish_generation(
                     and charged == actual_micro_usd
                     and tuple(stored_tokens) == tokens
                     and stored_outcome == generation_outcome
+                    and tuple(stored_extra) == extra_tokens
+                    and stored_valid == int(metadata_valid)
+                    and stored_basis == basis
                 ):
                     return
                 raise ValueError("Generation usage is already finalized.")
@@ -208,6 +269,7 @@ def finish_generation(
             if (
                 actual_micro_usd is not None
                 and actual_micro_usd > maximum
+                and calculated is None
             ):
                 raise ValueError(
                     "Actual cost exceeds the reserved maximum."
@@ -222,6 +284,8 @@ def finish_generation(
                     output_tokens = ?,
                     thinking_tokens = ?,
                     generation_outcome = ?,
+                    total_tokens = ?, cached_input_tokens = ?, tool_input_tokens = ?,
+                    usage_metadata_valid = ?, cost_basis = ?,
                     finished_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """,
@@ -230,6 +294,8 @@ def finish_generation(
                     actual_micro_usd,
                     *tokens,
                     generation_outcome,
+                    *extra_tokens,
+                    int(metadata_valid), basis,
                     usage_id,
                 ),
             )
@@ -250,6 +316,8 @@ def list_generation_usage(
         "reserved_micro_usd", "charged_micro_usd",
         "input_tokens", "output_tokens", "thinking_tokens",
         "generation_outcome",
+        "total_tokens", "cached_input_tokens", "tool_input_tokens",
+        "usage_metadata_valid", "pricing_snapshot", "cost_basis",
     )
 
     with connect_db() as connection:
@@ -264,7 +332,36 @@ def list_generation_usage(
             (post_id, limit, offset),
         ).fetchall()
 
-    return [
-        dict(zip(columns, row))
-        for row in rows
-    ]
+    result = [dict(zip(columns, row)) for row in rows]
+    for row in result:
+        row["pricing_snapshot"] = json.loads(row["pricing_snapshot"]) if row["pricing_snapshot"] else None
+    return result
+
+
+def settle_generation_cost(usage_id: int) -> int:
+    """Retry settlement using immutable stored prices and reported usage only."""
+    with connect_db() as connection:
+        connection.row_factory = sqlite3.Row
+        with connection:
+            begin_immediate(connection)
+            row = connection.execute("SELECT * FROM generation_usage WHERE id = ?", (usage_id,)).fetchone()
+            if row is None:
+                raise LookupError("Generation usage not found.")
+            if row["status"] == "completed" and row["cost_basis"] == "token_estimate":
+                return row["charged_micro_usd"]
+            if row["status"] != "uncertain" or not row["finished_at"] or not row["pricing_snapshot"]:
+                raise ValueError("This attempt cannot be settled from recorded usage.")
+            pricing = GeminiBillingSettings(**json.loads(row["pricing_snapshot"]))
+            usage = GeminiTokenUsage(
+                row["input_tokens"], row["output_tokens"], row["thinking_tokens"],
+                row["total_tokens"], row["cached_input_tokens"], row["tool_input_tokens"],
+                bool(row["usage_metadata_valid"]),
+            )
+            cost = calculate_gemini_cost(pricing, usage)
+            if cost is None:
+                raise ValueError("Recorded pricing or token usage is incomplete or inconsistent.")
+            connection.execute(
+                "UPDATE generation_usage SET charged_micro_usd = ?, status = 'completed', "
+                "cost_basis = 'token_estimate' WHERE id = ?", (cost, usage_id),
+            )
+            return cost

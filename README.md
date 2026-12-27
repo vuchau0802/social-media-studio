@@ -110,7 +110,11 @@ docker compose up --build -d
 Remove-Item Env:CAPTION_GENERATOR
 ```
 
-Gemini requires an explicit billing mode. `free` assumes your project uses the Free Tier and requires a zero reservation. `paid` requires a positive per-request reservation; insufficient article budget returns 429 before dispatch. Unknown actual costs retain the reservation, even after saved drafts. Provider billing is not calculated or settled automatically; reservations do not guarantee a cap on external charges.
+Gemini requires an explicit billing mode. `free` assumes your project uses the Free Tier and requires a zero reservation. `paid` requires a positive reservation and model-specific rates; insufficient budget returns 429 before dispatch. Rates are snapshotted per attempt. Reported uncached input, cached input, and output plus thinking tokens determine a micro-USD estimate, rounded up once; unused reservations are released automatically. Missing or inconsistent usage stays reserved. Overruns are recorded in full and affect subsequent budget checks.
+
+For paid mode, set `GEMINI_PRICING_MODEL` equal to `GEMINI_MODEL` and configure `GEMINI_INPUT_RATE_MICRO_USD_PER_MILLION`, `GEMINI_CACHED_INPUT_RATE_MICRO_USD_PER_MILLION`, and `GEMINI_OUTPUT_RATE_MICRO_USD_PER_MILLION` using your [standard text-request rates](https://aistudio.google.com/docs/pricing). A rate of `1000000` means USD 1 per million tokens. Thinking is included in output charges; cached input is not counted twice. An omitted cache count remains unknown unless cached and uncached rates are equal.
+
+These are usage-based estimates, not invoice imports or a guaranteed cap on external charges. Taxes, credits, tools, explicit cache storage, batch pricing, and other billing adjustments are not calculated. Historical attempts without pricing snapshots are not repriced. Free-mode settings need no rate changes.
 
 Requests have bounded input/output, no automatic retries, and no fallback. Timeouts and server failures remain uncertain.
 
@@ -217,7 +221,7 @@ flowchart LR
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Latest local result: **380 tests passed**, including caption-safety checks during generation, editing, and approval. The rebuilt dashboard loaded successfully; earlier live checks verified Gemini token reports and Mastodon publication.
+Latest local result: **408 tests passed**, including token-based cost estimates, reservation settlement, incomplete reports, and overruns. The rebuilt dashboard showed the new cost display while preserving historical records; paid settlement used simulated providers and rates.
 
 GitHub Actions runs Windows and Ubuntu tests plus Docker build, in-container tests, startup, dashboard HTTP, and request-log privacy checks. Manual checks verified OAuth connection, real publication using selected Account #1, dashboard workflows, reconciliation, and Docker persistence. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 

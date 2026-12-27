@@ -71,6 +71,83 @@ class GeminiIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.usage(), [])
         self.assertEqual(list_variants(self.post_id), [])
 
+    def priced_report(self):
+        self.billing.return_value = GeminiBillingSettings(
+            "paid", 200, "gemini-2.5-flash-lite", 1_000_000, 200_000, 2_000_000,
+        )
+        body = response_body(CAPTIONS)
+        body["usageMetadata"] = {
+            "promptTokenCount": 100, "candidatesTokenCount": 20,
+            "thoughtsTokenCount": 5, "totalTokenCount": 125,
+            "cachedContentTokenCount": 25, "toolUsePromptTokenCount": 0,
+        }
+        return body
+
+    async def test_reported_paid_usage_settles_and_releases_unused_budget(self):
+        body = self.priced_report()
+        with patch("app.services.variants.load_generation_budget_micro_usd", return_value=400):
+            for _ in range(2):
+                response = await self.generate(lambda request: httpx.Response(200, json=body))
+                self.assertEqual(response.status_code, 201)
+            blocked = await self.generate(lambda request: httpx.Response(200, json=body))
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(len(self.requests), 2)
+        self.assertTrue(all(row[1:] == ("completed", 130) for row in self.usage()))
+        history = await self.client.get(f"/posts/{self.post_id}/generation-history")
+        self.assertEqual(history.json()[0]["cost_basis"], "token_estimate")
+        self.assertEqual(history.json()[0]["pricing_snapshot"]["pricing_model"], "gemini-2.5-flash-lite")
+
+    async def test_paid_overrun_keeps_full_cost_without_losing_saved_drafts(self):
+        body = self.priced_report()
+        from dataclasses import replace
+        self.billing.return_value = replace(self.billing.return_value, request_reservation_micro_usd=50)
+        with patch("app.services.variants.load_generation_budget_micro_usd", return_value=50):
+            response = await self.generate(lambda request: httpx.Response(200, json=body))
+            blocked = await self.generate(lambda request: httpx.Response(200, json=body))
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(self.usage()[0][1:], ("completed", 130))
+        self.assertEqual(len(list_variants(self.post_id)), 3)
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_truncated_paid_output_still_settles_reported_cost(self):
+        body = self.priced_report()
+        body["candidates"][0]["finishReason"] = "MAX_TOKENS"
+        with patch("app.services.variants.load_generation_budget_micro_usd", return_value=200):
+            response = await self.generate(lambda request: httpx.Response(200, json=body))
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(self.outcome()[0], "truncated")
+        self.assertEqual(self.usage()[0][1:], ("completed", 130))
+        self.assertEqual(list_variants(self.post_id), [])
+
+    async def test_rejected_paid_caption_still_settles_reported_cost(self):
+        body = self.priced_report()
+        body["candidates"][0]["content"]["parts"][0]["text"] = json.dumps({
+            **CAPTIONS, "mastodon": "Read https://unsupported.example",
+        })
+        with patch("app.services.variants.load_generation_budget_micro_usd", return_value=200):
+            response = await self.generate(lambda request: httpx.Response(200, json=body))
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.outcome()[0], "rejected")
+        self.assertEqual(self.usage()[0][1:], ("completed", 130))
+        self.assertEqual(list_variants(self.post_id), [])
+
+    async def test_partial_paid_metadata_never_settles_to_zero(self):
+        body = self.priced_report()
+        del body["usageMetadata"]["cachedContentTokenCount"]
+        with patch("app.services.variants.load_generation_budget_micro_usd", return_value=200):
+            response = await self.generate(lambda request: httpx.Response(200, json=body))
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.usage()[0][1:], ("uncertain", None))
+        self.assertEqual(self.outcome()[0], "saved")
+
+    async def test_mismatched_paid_pricing_fails_before_provider_request(self):
+        self.billing.return_value = GeminiBillingSettings("paid", 200, "another-model", 1, 1, 1)
+        response = await self.generate(lambda request: httpx.Response(200, json=response_body(CAPTIONS)))
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.usage(), [])
+
     async def test_paid_success_retains_unknown_cost_reservation(self):
         self.billing.return_value = GeminiBillingSettings("paid", 50)
 

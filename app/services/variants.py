@@ -9,6 +9,7 @@ from app.repositories.generation_usage import reserve_generation, finish_generat
 from app.services.posts import require_post
 from app.generators.registry import get_caption_generator
 from app.generators.gemini import GeminiCaptionGenerator, GeminiGenerationError
+from app.publishers.errors import ConfigurationError
 
 def edit_variant(variant_id: int, text: str) -> dict:
     variant = find_variant(variant_id)
@@ -58,9 +59,12 @@ def create_post_variants(post_id: int) -> list[dict]:
 
     reservation = 0
     known_cost = 0
+    billing = None
 
     if isinstance(provider, GeminiCaptionGenerator):
         billing = load_gemini_billing_settings()
+        if billing.pricing_model is not None and billing.pricing_model != provider.model:
+            raise ConfigurationError("Gemini pricing does not match the request model.")
         reservation = billing.request_reservation_micro_usd
         known_cost = 0 if billing.mode == "free" else None
 
@@ -70,6 +74,7 @@ def create_post_variants(post_id: int) -> list[dict]:
         reservation,
         load_generation_budget_micro_usd(),
         max_ai_attempts=load_generation_max_ai_attempts(),
+        billing_settings=billing,
     )
 
     try:
@@ -82,6 +87,7 @@ def create_post_variants(post_id: int) -> list[dict]:
             usage_id,
             actual_micro_usd=None if error.uncertain else known_cost,
             token_usage=_generation_tokens(provider),
+            usage_metadata=provider.last_usage if isinstance(provider, GeminiCaptionGenerator) else None,
             generation_outcome=error.generation_outcome,
         )
         raise
@@ -89,6 +95,7 @@ def create_post_variants(post_id: int) -> list[dict]:
         finish_generation(
             usage_id,
             token_usage=_generation_tokens(provider),
+            usage_metadata=provider.last_usage if isinstance(provider, GeminiCaptionGenerator) else None,
             generation_outcome="failed",
         )
         raise
@@ -113,6 +120,7 @@ def create_post_variants(post_id: int) -> list[dict]:
                 usage_id,
                 actual_micro_usd=known_cost,
                 token_usage=_generation_tokens(provider),
+                usage_metadata=provider.last_usage if isinstance(provider, GeminiCaptionGenerator) else None,
                 generation_outcome="rejected",
             )
             raise VariantGenerationError(
@@ -127,6 +135,7 @@ def create_post_variants(post_id: int) -> list[dict]:
             usage_id,
             actual_micro_usd=known_cost,
             token_usage=_generation_tokens(provider),
+            usage_metadata=provider.last_usage if isinstance(provider, GeminiCaptionGenerator) else None,
             generation_outcome="failed",
         )
         raise
@@ -134,6 +143,7 @@ def create_post_variants(post_id: int) -> list[dict]:
         usage_id,
         actual_micro_usd=known_cost,
         token_usage=_generation_tokens(provider),
+        usage_metadata=provider.last_usage if isinstance(provider, GeminiCaptionGenerator) else None,
         generation_outcome="saved",
     )
     return saved

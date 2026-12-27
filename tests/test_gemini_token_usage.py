@@ -42,7 +42,7 @@ class GeminiTokenUsageTests(unittest.TestCase):
             parse_token_usage({"usageMetadata": {
                 "promptTokenCount": True, "candidatesTokenCount": 17,
             }}),
-            GeminiTokenUsage(None, 17, None),
+            GeminiTokenUsage(None, 17, None, metadata_valid=False),
         )
 
     def test_empty_metadata_is_unknown(self):

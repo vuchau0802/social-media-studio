@@ -11,6 +11,10 @@ class GeminiTokenUsage:
     input_tokens: int | None
     output_tokens: int | None
     thinking_tokens: int | None
+    total_tokens: int | None = None
+    cached_input_tokens: int | None = None
+    tool_input_tokens: int | None = None
+    metadata_valid: bool = True
 
 
 def parse_token_usage(response: dict) -> GeminiTokenUsage | None:
@@ -20,19 +24,25 @@ def parse_token_usage(response: dict) -> GeminiTokenUsage | None:
         return None
 
     values = []
+    valid = True
     for name in (
         "promptTokenCount",
         "candidatesTokenCount",
         "thoughtsTokenCount",
+        "totalTokenCount",
+        "cachedContentTokenCount",
+        "toolUsePromptTokenCount",
     ):
         value = metadata.get(name)
 
         if type(value) is not int or not 0 <= value <= 1_000_000_000:
+            if name in metadata:
+                valid = False
             value = None
 
         values.append(value)
 
-    return GeminiTokenUsage(*values) if any(v is not None for v in values) else None
+    return GeminiTokenUsage(*values, metadata_valid=valid) if any(v is not None for v in values) else None
 
 class GeminiGenerationError(RuntimeError):
     def __init__(
@@ -59,6 +69,10 @@ class GeminiCaptionGenerator:
         self._settings = settings
         self._transport = transport
         self.last_usage: GeminiTokenUsage | None = None
+
+    @property
+    def model(self) -> str:
+        return self._settings.model
 
     def generate(self, markdown: str) -> list[CaptionDraft]:
         self.last_usage = None
