@@ -57,6 +57,7 @@ class GenerationOutcomeTests(unittest.TestCase):
     def test_legacy_completion_migrates_to_unknown_not_saved(self):
         with database.connect_db() as connection:
             with connection:
+                connection.execute("DROP TABLE schema_migrations")
                 connection.execute("DROP TABLE generation_usage")
                 connection.execute("""
                     CREATE TABLE generation_usage (

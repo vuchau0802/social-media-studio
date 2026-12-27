@@ -37,6 +37,7 @@ Codex helped design the architecture, supplied code and commands that I applied 
 | December 23 — caption safety | Encoded source text as untrusted JSON and checked generated, edited, and approved captions for new destinations and common instruction patterns. All 380 tests passed; the rebuilt dashboard loaded normally. Human review remains required. |
 | December 23 — cost accounting | Added model-specific pricing snapshots, integer token-cost estimates, and automatic reservation settlement. Incomplete reports stay reserved; overruns are recorded in full. All 408 tests passed; the dashboard preserved legacy costs with unknown basis. |
 | December 27 — retry lifecycle | Bounded configuration and revocation retries, added persistent backoff, leases, audited resume controls, and provider cooldown protection. Fixed three compatibility regressions; all 433 tests passed. The rebuilt dashboard loaded normally. |
+| Maintenance pass | Shared caption validation; added an isolated browser workflow, online backup/restore verification, versioned migrations, and focused lint checks. Lint, all 453 core tests, and the browser test passed locally. |
 
 ## Important corrections
 
@@ -62,6 +63,6 @@ Codex helped design the architecture, supplied code and commands that I applied 
 
 ## Verification summary
 
-Latest local run: **433 tests passed**; the rebuilt dashboard loaded normally. Retry-lifecycle changes await CI. Earlier cost-accounting changes passed all three checks. Failure paths and paid settlement use simulated providers; cost estimates are not invoices.
+Latest verification: **clean lint, 453 core tests, and 1 browser test passed**. Maintenance changes await CI. Earlier retry-lifecycle changes passed all three checks. Failure paths and paid settlement use simulated providers; cost estimates are not invoices.
 
 Live publishing verification: Docker job 3 used encrypted Account #1 on December 15, 2026, at 12:30 PM Central. Mastodon identified Social Media Studio OAuth with Followers visibility. [Verified post](https://techhub.social/@chautrongvu/117791745728305699).

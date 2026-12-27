@@ -248,6 +248,7 @@ class VerifiedReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assert_unchanged()
 
     async def test_legacy_schema_adds_nullable_audit_and_verification_fields(self):
+        self.execute("DROP TABLE schema_migrations")
         for column in ("original_error", "original_failure_kind", "original_publication_excluded"):
             self.execute(f"ALTER TABLE publish_attempts DROP COLUMN {column}")
         for column in ("verification_server", "verification_account_id", "verification_checked_at"):

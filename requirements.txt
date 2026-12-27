@@ -19,3 +19,5 @@ uvicorn==0.54.0
 cffi==2.1.1
 cryptography==51.0.1
 pycparser==3.12
+playwright==1.66.1
+ruff==0.17.8

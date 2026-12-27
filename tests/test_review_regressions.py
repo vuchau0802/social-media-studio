@@ -322,6 +322,7 @@ class ReviewRegressionTests(DatabaseFixture, unittest.TestCase):
         self.execute("ALTER TABLE publish_attempts DROP COLUMN dispatch_started_at")
         self.execute("ALTER TABLE publish_attempts DROP COLUMN failure_kind")
         self.execute("ALTER TABLE job_retry_state DROP COLUMN safe_to_retry")
+        self.execute("DROP TABLE schema_migrations")
         database.init_db()
         self.assertEqual(self.row(
             "SELECT started_at = dispatch_started_at FROM publish_attempts WHERE id = ?",

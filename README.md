@@ -31,7 +31,7 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m scripts.run
 ```
 
-The local dashboard uses port **8000**; `Ctrl+C` stops both processes. SQLite initializes automatically in `studio.db`; override with `STUDIO_DB_PATH`. Optional sample data: `python -m scripts.seed` using the virtual environment.
+The local dashboard uses port **8000**; `Ctrl+C` stops both processes. SQLite initializes and applies pending versioned migrations automatically in `studio.db`; override with `STUDIO_DB_PATH`. Optional sample data: `python -m scripts.seed` using the virtual environment.
 
 ## Workflow
 
@@ -108,6 +108,19 @@ For static-token publishing, set `MASTODON_ACCESS_TOKEN` and run `python -m scri
 
 SQLite contention uses interruptible backoff; shutdown is cooperative. Read-only `/health`, `/ready`, and `/worker-health` are public. Logs omit credentials and request content; errors include `X-Request-ID`. Inspect containers with `docker compose logs --tail 60 api worker`.
 
+## Backups
+
+For the Docker database, choose a new filename for each snapshot:
+
+```powershell
+docker compose exec -T api python -m scripts.backup_database --output /data/backups/studio-backup.db
+docker compose exec -T api python -m scripts.verify_backup --backup /data/backups/studio-backup.db --verify-tokens
+```
+
+Snapshots include committed WAL data and refuse existing destinations. Verification restores into temporary storage, checks integrity and references, and optionally verifies account tokens using the original encryption key (`--verify-tokens`). It never starts an API or worker. Omit that flag for database-only verification.
+
+Copy verified snapshots out of the Docker volume and protect them; retain the encryption key separately. For native Python, use the same modules with the virtual environment and local paths. Before activating a live restore, stop the API and workers and review outstanding jobs against provider history. Verification never activates restored data or backs up `.env`.
+
 ## Architecture and verification
 
 ```mermaid
@@ -123,9 +136,22 @@ flowchart LR
 ```
 
 ```powershell
+.\.venv\Scripts\python.exe -m ruff check .
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-**433 local tests passed.** CI covers Windows, Ubuntu, Docker startup, and log privacy. The rebuilt dashboard loaded normally; failure paths and paid settlement use simulated providers. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
+Ruff checks undefined names (`F821`) and unused imports (`F401`) on Windows and Ubuntu CI.
+
+Optional Chromium workflow test (also run by Ubuntu CI):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe -m unittest discover -s browser_tests -v
+```
+
+It starts an isolated server with temporary data and mock publishers, then checks creation, editing, fresh approval, scheduling, and the publication link. Playwright is in `requirements.txt`; Chromium is installed separately for browser tests.
+
+Local verification: **clean lint, 453 core tests, and 1 browser test passed**. CI covers lint, Windows/Ubuntu tests, the browser workflow, Docker startup, and log privacy. Failure paths and paid settlement use simulated providers. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 
 See [DESIGN.md](DESIGN.md) for implementation decisions and [BUILDLOG.md](BUILDLOG.md) for verification history.

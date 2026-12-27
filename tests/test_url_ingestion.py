@@ -208,6 +208,7 @@ class URLIngestionTests(unittest.IsolatedAsyncioTestCase):
         await self.client.post("/posts", json={"markdown": "Original article"})
         with database.connect_db() as connection:
             with connection:
+                connection.execute("DROP TABLE schema_migrations")
                 connection.execute("ALTER TABLE posts DROP COLUMN source_url")
         database.init_db()
         post = (await self.client.get("/posts/1")).json()

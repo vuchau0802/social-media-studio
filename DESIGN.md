@@ -5,7 +5,7 @@ Turn stored Markdown or a public article URL into platform drafts. A person revi
 
 ## Layers and constraints
 - Routes handle HTTP; services enforce workflows; repositories access SQLite.
-- Templates or Gemini produce drafts. Generation, edits, and approval check platform limits, numeric presence, links, and instruction-like content; human review remains required.
+- Templates or Gemini produce drafts. Generation, edits, and approval share one validator for platform limits, numeric presence, links, and instruction-like content; human review remains required.
 - Mock X: 280 characters, 2 hashtags, 1 exclamation mark. Mock LinkedIn: 600/3/0. Mastodon: 400/3/2.
 - Editing requires fresh approval. Only approved variants can be scheduled; scheduled content is locked.
 - Publisher adapters share `publish(text, idempotency_key)`: Mock X and Mock LinkedIn store previews; Mastodon publishes through a real account.
@@ -27,7 +27,9 @@ Turn stored Markdown or a public article URL into platform drafts. A person revi
 ## Reliability and security
 Single-operator HTTP Basic protects application routes, docs, and assets; only read-only health checks are public. Five failed credential submissions per client within a minute trigger a one-minute, process-local cooldown. Browser writes require the same origin. Credentials use ignored `.env` or environment variables; public deployments require HTTPS.
 
-SQLite uses WAL, lock backoff, and transactional leases. Workers persist dispatch and retry timing. Job configuration/infrastructure failures allow five attempts per 30-minute cycle, then pause; audited resume retains the job/key. Ambiguous Mastodon dispatches require reconciliation. Shutdown is cooperative; the local launcher supervises workers.
+SQLite uses WAL, lock backoff, and transactional leases. Numbered migrations in `app/migrations` are recorded in `schema_migrations`; startup adopts unversioned databases, applies pending steps atomically, and rejects unknown histories. Workers persist dispatch and retry timing. Job configuration/infrastructure failures allow five attempts per 30-minute cycle, then pause; audited resume retains the job/key. Ambiguous Mastodon dispatches require reconciliation. Shutdown is cooperative; the local launcher supervises workers.
+
+Online backups include committed WAL data. Restore verification uses a temporary database, checks integrity and optionally token decryption, and never starts workers. Live recovery requires stopped processes and review of outstanding jobs; the encryption key is retained separately.
 
 Positive Mastodon reconciliation performs read-only provider checks outside the database transaction, then rechecks job/attempt snapshots before committing. Server, account, source text, URL, and timing must match. Verified evidence may override a prior rejection; original failure fields are preserved separately from success.
 

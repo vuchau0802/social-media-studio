@@ -13,7 +13,7 @@ from app.repositories.posts import insert_post
 from app.repositories.variants import insert_variants
 from app.publishers.errors import ConfigurationError, UnpublishedConfigurationError
 from app.publishers.mastodon import MastodonPublisher
-from app.repositories.worker import claim_due_job, finish_attempt, mark_dispatch_started
+from app.repositories.worker import claim_due_job, finish_attempt
 from app.worker import run_once
 
 
@@ -194,6 +194,7 @@ class ReconciliationSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.attempt()
         self.execute("UPDATE publish_attempts SET failure_kind = 'configuration'")
         self.execute("ALTER TABLE publish_attempts DROP COLUMN publication_excluded")
+        self.execute("DROP TABLE schema_migrations")
         database.init_db()
         self.assertEqual(self.row("SELECT publication_excluded FROM publish_attempts")[0], 0)
         self.assertEqual((await self.negative_resolution()).status_code, 409)
