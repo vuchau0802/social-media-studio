@@ -18,7 +18,11 @@ def verify(base_url: str) -> str:
         if response.status != 200 or json.load(response) != {"status": "ok"}:
             raise RuntimeError("Health request did not return the expected response.")
 
-    if not request_id or UUID(request_id).version != 4:
+    try:
+        valid_id = bool(request_id) and UUID(request_id).version == 4
+    except ValueError:
+        valid_id = False
+    if not valid_id:
         raise RuntimeError("Response did not include a valid UUID4 request ID.")
 
     for _ in range(10):

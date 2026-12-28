@@ -105,6 +105,17 @@ class VerifiedReconciliationTests(unittest.IsolatedAsyncioTestCase):
             json={"resolution": "published", "provider_post_id": "123", "url": self.url, **overrides},
         )
 
+    async def test_interrupted_dispatch_cannot_match_a_post_hours_later(self):
+        old = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+        for finished in (None, datetime.now(timezone.utc).isoformat()):
+            with self.subTest(finished=finished):
+                self.execute(
+                    "UPDATE publish_attempts SET dispatch_started_at = ?, finished_at = ?, outcome = 'interrupted'",
+                    (old, finished),
+                )
+                self.assertEqual((await self.reconcile()).status_code, 409)
+                self.assertEqual(self.row("SELECT COUNT(*) FROM job_reconciliations")[0], 0)
+
     def assert_unchanged(self):
         self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "blocked_configuration")
         self.assertEqual(self.row("SELECT outcome, publication_excluded FROM publish_attempts ORDER BY id LIMIT 1"), ("failed", 1))

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from app.database import begin_immediate, connect_db
 from app.security.token_cipher import TokenCipher
-from app.repositories.revocation_retries import claim_revocation_retry, revocation_status
+from app.repositories.revocation_retries import RevocationRetryBlocked, claim_revocation_retry, revocation_status
 
 _PUBLIC_COLUMNS = (
     "id, platform, server_url, provider_account_id, username, "
@@ -169,24 +169,29 @@ def begin_account_revocation(account_id: int) -> AccountRevocation | None:
             if account["connection_status"] == "revoked":
                 return None
 
-            attempt_token = claim_revocation_retry(connection, account_id, datetime.now(timezone.utc))
+            try:
+                attempt_token = claim_revocation_retry(connection, account_id, datetime.now(timezone.utc))
+            except RevocationRetryBlocked as error:
+                blocked = error
+            else:
+                connection.execute(
+                    """
+                    UPDATE connected_accounts
+                    SET connection_status = 'revocation_pending'
+                    WHERE id = ?
+                    """,
+                    (account_id,),
+                )
 
-            connection.execute(
-                """
-                UPDATE connected_accounts
-                SET connection_status = 'revocation_pending'
-                WHERE id = ?
-                """,
-                (account_id,),
-            )
-
-            return AccountRevocation(
-                account_id=account_id,
-                server_url=account["server_url"],
-                provider_account_id=account["provider_account_id"],
-                encrypted_token=account["encrypted_token"],
-                attempt_token=attempt_token,
-            )
+                return AccountRevocation(
+                    account_id=account_id,
+                    server_url=account["server_url"],
+                    provider_account_id=account["provider_account_id"],
+                    encrypted_token=account["encrypted_token"],
+                    attempt_token=attempt_token,
+                )
+        # The transaction owner persists a policy pause before reporting it.
+        raise blocked
 
 
 def decrypt_revocation_token(

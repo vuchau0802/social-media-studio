@@ -1,22 +1,37 @@
 from dataclasses import dataclass
 
 
+UNRESOLVED_MASTODON_DISPATCH_SQL = """
+    COALESCE((SELECT adapter FROM job_publishers WHERE job_id = jobs.id), jobs.platform) = 'mastodon'
+    AND EXISTS (
+        SELECT 1 FROM publish_attempts AS attempts
+        WHERE attempts.job_id = jobs.id AND attempts.dispatch_started_at IS NOT NULL
+          AND NOT (attempts.outcome = 'failed' AND attempts.publication_excluded = 1)
+    )
+"""
+
+
 def has_unresolved_mastodon_dispatch(connection, job_id: int) -> bool:
     """Every dispatch needs durable no-publication evidence to allow another send."""
     return connection.execute(
-        """
+        f"""
         SELECT 1 FROM publish_jobs AS jobs
-        LEFT JOIN job_publishers AS publishers ON publishers.job_id = jobs.id
         WHERE jobs.id = ?
-          AND COALESCE(publishers.adapter, jobs.platform) = 'mastodon'
-          AND EXISTS (
-              SELECT 1 FROM publish_attempts AS attempts
-              WHERE attempts.job_id = jobs.id
-                AND attempts.dispatch_started_at IS NOT NULL
-                AND NOT (attempts.outcome = 'failed' AND attempts.publication_excluded = 1)
-          )
+          AND {UNRESOLVED_MASTODON_DISPATCH_SQL}
         """,
         (job_id,),
+    ).fetchone() is not None
+
+
+def has_conflicting_variant_job(connection, job) -> bool:
+    """Fence legacy duplicates, including dispatches made by a newer job."""
+    return connection.execute(
+        f"""SELECT 1 FROM publish_jobs AS jobs
+           WHERE jobs.variant_id = ? AND jobs.id != ?
+             AND ((jobs.id < ? AND jobs.status != 'reconciled')
+                  OR jobs.status = 'published'
+                  OR ({UNRESOLVED_MASTODON_DISPATCH_SQL})) LIMIT 1""",
+        (job["variant_id"], job["id"], job["id"]),
     ).fetchone() is not None
 
 

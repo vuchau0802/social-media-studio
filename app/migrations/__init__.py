@@ -3,12 +3,14 @@
 import sqlite3
 
 from app.migrations.v001_legacy_schema import upgrade as legacy_schema
+from app.migrations.v002_generation_recovery import upgrade as generation_recovery
 
 
 # Append numbered modules here; never rewrite a released migration. Each
 # upgrade uses connection.execute(), without commits or executescript().
 MIGRATIONS = (
     (1, "legacy_schema", legacy_schema),
+    (2, "generation_recovery", generation_recovery),
 )
 
 

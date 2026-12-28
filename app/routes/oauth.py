@@ -8,7 +8,6 @@ from app.config import load_mastodon_oauth_settings, load_token_cipher
 from app.repositories.accounts import AccountLifecycleConflict
 from app.publishers.errors import ConfigurationError
 from app.repositories.oauth_flows import FLOW_TTL_SECONDS, OAuthStateError
-from app.security.oauth import callback_origin
 from app.services.oauth import begin_oauth, complete_oauth, OAuthConnectionError
 
 router = APIRouter(prefix="/oauth/mastodon", tags=["oauth"])
@@ -25,7 +24,7 @@ def start_connection(request: Request):
             detail="Mastodon OAuth is not configured.",
         ) from None
 
-    if request.headers.get("origin") != callback_origin(settings.redirect_uri):
+    if request.headers.get("origin") != str(request.base_url).rstrip("/"):
         raise HTTPException(
             status_code=403,
             detail="Start the connection from the configured dashboard origin.",

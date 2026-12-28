@@ -38,8 +38,7 @@ def begin_immediate(connection):
             connection.execute("BEGIN IMMEDIATE")
             return
         except sqlite3.OperationalError as error:
-            code = getattr(error, "sqlite_errorcode", 0) & 0xFF
-            if code not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} or attempt == 2:
+            if not is_transient_sqlite_error(error) or attempt == 2:
                 raise
             time.sleep(0.05 * (attempt + 1))
 

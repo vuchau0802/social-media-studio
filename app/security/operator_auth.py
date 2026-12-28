@@ -78,7 +78,11 @@ class OperatorAuthMiddleware:
             await self.app(scope, receive, send)
             return
         if scope["method"] in {"GET", "HEAD"} and scope["path"] in self.PUBLIC_HEALTH:
-            await self.app(scope, receive, send)
+            async def public_response(message):
+                if message["type"] == "http.response.start":
+                    MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+                await send(message)
+            await self.app(scope, receive, public_response)
             return
 
         try:

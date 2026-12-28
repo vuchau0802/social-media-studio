@@ -8,6 +8,18 @@ from scripts.run import _stop_processes, run_application
 
 
 class SupervisorTests(unittest.TestCase):
+    def test_process_exiting_before_forced_kill_does_not_abort_cleanup(self):
+        processes = [Mock(pid=12345), Mock(pid=12346)]
+        for process in processes:
+            process.poll.return_value = None
+            process.wait.side_effect = [subprocess.TimeoutExpired("worker", 30), 0]
+        with patch("scripts.run.os.name", "posix"), patch("scripts.run.signal.SIGKILL", 9, create=True), patch(
+            "scripts.run.os.killpg", side_effect=[None, None, ProcessLookupError(), None], create=True,
+        ) as kill_group:
+            _stop_processes(processes)
+        self.assertEqual(kill_group.call_count, 4)
+        self.assertTrue(all(process.wait.call_count == 2 for process in processes))
+
     def test_repeated_worker_crashes_increase_restart_backoff(self):
         api = Mock()
         api.poll.return_value = None

@@ -34,6 +34,7 @@ class MastodonPublisher:
                 timeout=10,
                 transport=self.transport,
                 follow_redirects=False,
+                trust_env=False,
             ) as client:
                 response = client.post(
                     f"{self.base_url}/api/v1/statuses",

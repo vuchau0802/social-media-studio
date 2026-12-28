@@ -61,6 +61,15 @@ def insert_job(
             if unresolved is not None:
                 raise RuntimeError("Reconcile the existing failed or blocked job before scheduling again.")
 
+            existing = connection.execute(
+                """SELECT id FROM publish_jobs WHERE variant_id = ?
+                   AND status IN ('pending', 'processing', 'published')
+                   AND scheduled_at != ? LIMIT 1""",
+                (variant_id, scheduled_at),
+            ).fetchone()
+            if existing is not None:
+                raise RuntimeError("This variant already has a scheduled or published job.")
+
             inserted = connection.execute(
                 """
                 INSERT INTO publish_jobs (
@@ -257,7 +266,10 @@ def reconcile_job(
                     if attempt is None:
                         raise RuntimeError("Verified publication requires a matching dispatched attempt.")
                 else:
-                    attempt = dispatched[-1]
+                    eligible = [row for row in dispatched if not row["publication_excluded"]]
+                    if not eligible:
+                        raise RuntimeError("Published reconciliation conflicts with no-publication evidence.")
+                    attempt = eligible[-1]
 
                 if any(row["outcome"] == "success" for row in attempts):
                     raise RuntimeError("This job already has a successful attempt. Refresh its history.")

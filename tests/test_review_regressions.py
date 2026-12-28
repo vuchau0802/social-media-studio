@@ -734,6 +734,7 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_schedule_api_saves_selected_account(self):
+        self.execute("DELETE FROM publish_jobs")
         account = self._http_connected_account()
         self.execute("UPDATE variants SET platform = 'mastodon' WHERE id = 1")
         future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
@@ -775,6 +776,7 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 422)
 
     async def test_schedule_api_cannot_change_account_for_existing_slot(self):
+        self.execute("DELETE FROM publish_jobs")
         account = self._http_connected_account()
         other = self._http_connected_account("456")
         self.execute("UPDATE variants SET platform = 'mastodon' WHERE id = 1")
@@ -802,10 +804,11 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             self.row("SELECT COUNT(*) FROM publish_jobs")[0],
-            2,
+            1,
         )
 
     async def test_schedule_api_rejects_missing_account_and_mock_bindings(self):
+        self.execute("DELETE FROM publish_jobs")
         account = self._http_connected_account()
         future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
 
@@ -835,10 +838,11 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             self.row("SELECT COUNT(*) FROM publish_jobs")[0],
-            1,
+            0,
         )
 
     async def test_schedule_api_rejects_inactive_account(self):
+        self.execute("DELETE FROM publish_jobs")
         account = self._http_connected_account()
         self.execute(
             "UPDATE variants SET platform = 'mastodon' WHERE id = 1"
@@ -867,7 +871,7 @@ class HttpRegressionTests(DatabaseFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(
             self.row("SELECT COUNT(*) FROM publish_jobs")[0],
-            1,
+            0,
         )
 
 class WorkerHeartbeatTests(DatabaseFixture, unittest.TestCase):

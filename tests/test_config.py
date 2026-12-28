@@ -11,6 +11,24 @@ from app.publishers.errors import ConfigurationError
 from app.security.token_cipher import TokenCipher
 
 class ConfigTests(unittest.TestCase):
+    def test_static_and_oauth_reject_the_same_invalid_server_origins(self):
+        os.environ.update({
+            "MASTODON_ACCESS_TOKEN": "dummy-token", "MASTODON_CLIENT_ID": "dummy-client",
+            "MASTODON_CLIENT_SECRET": "dummy-secret",
+            "MASTODON_REDIRECT_URI": "http://127.0.0.1:8002/oauth/mastodon/callback",
+        })
+        for origin in (
+            "https://example.social:0", "https://example.social:65536",
+            "https://example.social:bad", "https://exam ple.social",
+            "https://example.social\\evil", "https://[invalid",
+            "https://exam\tple.social", "https://exam\nple.social",
+        ):
+            with self.subTest(origin=origin):
+                os.environ["MASTODON_BASE_URL"] = origin
+                for loader in (load_mastodon_settings, load_mastodon_oauth_settings):
+                    with self.assertRaises(ConfigurationError):
+                        loader()
+
     def setUp(self):
         environment = patch.dict(os.environ, {}, clear=True)
         environment.start()

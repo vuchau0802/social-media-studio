@@ -7,7 +7,7 @@ Turn stored Markdown or a public article URL into platform drafts. A person revi
 - Routes handle HTTP; services enforce workflows; repositories access SQLite.
 - Templates or Gemini produce drafts. Generation, edits, and approval share one validator for platform limits, numeric presence, links, and instruction-like content; human review remains required.
 - Mock X: 280 characters, 2 hashtags, 1 exclamation mark. Mock LinkedIn: 600/3/0. Mastodon: 400/3/2.
-- Editing requires fresh approval. Only approved variants can be scheduled; scheduled content is locked.
+- Editing requires fresh approval. Scheduling prevents duplicate jobs for a variant; repeating the same slot retains its key. Workers quarantine legacy duplicates before dispatch. Scheduled content is locked.
 - Publisher adapters share `publish(text, idempotency_key)`: Mock X and Mock LinkedIn store previews; Mastodon publishes through a real account.
 
 ## Data
@@ -20,7 +20,7 @@ Turn stored Markdown or a public article URL into platform drafts. A person revi
 ## API
 - `POST /posts`: ingest exactly one URL or Markdown source. Generation reads the stored source.
 - `/posts/{id}/variants`, `/variants/{id}`: generate, list, edit, review, and schedule.
-- `/posts/{id}/generation-usage` and `/generation-history`: article usage and paginated attempts.
+- `/posts/{id}/generation-usage` and `/posts/{id}/generation-history`: article usage and paginated attempts.
 - `/oauth/mastodon/start`, `/oauth/mastodon/callback`, `/accounts`: connect, list, disconnect, and resume paused revocation.
 - `/publish-jobs`, `/publish-history`, `/publish-summary`: operations, reconciliation, and paused-job resume. `/health`, `/ready`, `/worker-health`: monitoring. Exact routes are in `/docs`.
 
@@ -31,11 +31,11 @@ SQLite uses WAL, lock backoff, and transactional leases. Numbered migrations in 
 
 Online backups include committed WAL data. Restore verification uses a temporary database, checks integrity and optionally token decryption, and never starts workers. Live recovery requires stopped processes and review of outstanding jobs; the encryption key is retained separately.
 
-Positive Mastodon reconciliation performs read-only provider checks outside the database transaction, then rechecks job/attempt snapshots before committing. Server, account, source text, URL, and timing must match. Verified evidence may override a prior rejection; original failure fields are preserved separately from success.
+Positive Mastodon reconciliation checks provider evidence outside the transaction, then rechecks snapshots before committing. Server, account, text, URL, and a bounded dispatch interval must match; late recovery never widens that interval. Verified evidence may override a prior rejection; original failure fields remain in the audit.
 
 OAuth uses single-use browser-bound state and S256 PKCE. Tokens use AES-256-GCM with random nonces and account-bound context. Disconnect disables dispatch before remote revocation. Leases serialize revocation; retries are capped at five per 30-minute cycle, and permanent errors pause immediately. Audited resume respects provider cooldowns. Logs omit credentials and request content.
 
-Gemini requires explicit free/paid configuration. Paid estimates use snapshotted rates and reported input, cached-input, output, and thinking tokens. Sufficient reports settle reservations; incomplete reports stay reserved, and overruns are recorded in full. Estimates are not invoice data. Source text is untrusted JSON; output checks are conservative. Generation has no automatic retry or fallback.
+Gemini uses explicit free/paid configuration, stored rates, and reported tokens. Drafts and usage finalize atomically. Definite non-billable failures release reservations; stale pending attempts expire after 15 minutes, keeping unknown paid costs held until audited billing reconciliation. Attempt limits remain intact. Estimates are not invoices. Source text is untrusted JSON; output checks are conservative, with no automatic retry or fallback.
 
 ## Non-goal
 Analytics, engagement tracking, and real X/LinkedIn publishing.

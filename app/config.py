@@ -52,6 +52,25 @@ class MastodonSettings:
     access_token: str = field(repr=False)
 
 
+def _valid_mastodon_origin(base_url: str) -> bool:
+    try:
+        server = urlsplit(base_url)
+        return (
+            server.scheme == "https"
+            and bool(server.hostname)
+            and server.port != 0
+            and server.username is None
+            and server.password is None
+            and not server.path
+            and not server.query
+            and not server.fragment
+            and not any(character.isspace() for character in base_url)
+            and "\\" not in base_url
+        )
+    except ValueError:
+        return False
+
+
 def load_mastodon_settings() -> MastodonSettings:
     values = {
         **dotenv_values(ENV_PATH),
@@ -72,17 +91,7 @@ def load_mastodon_settings() -> MastodonSettings:
     }:
         raise ConfigurationError("Replace the placeholder Mastodon access token.")
 
-    parsed = urlsplit(base_url)
-
-    if (
-        parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.path
-        or parsed.query
-        or parsed.fragment
-    ):
+    if not _valid_mastodon_origin(base_url):
         raise ConfigurationError(
             "MASTODON_BASE_URL must be an HTTPS server origin."
         )
@@ -179,21 +188,9 @@ def load_mastodon_oauth_settings() -> MastodonOAuthSettings:
     redirect_uri = settings["MASTODON_REDIRECT_URI"]
 
     try:
-        server = urlsplit(base_url)
         callback = urlsplit(redirect_uri)
 
-        valid_server = (
-            server.scheme == "https"
-            and bool(server.hostname)
-            and server.port != 0
-            and server.username is None
-            and server.password is None
-            and not server.path
-            and not server.query
-            and not server.fragment
-            and not any(character.isspace() for character in base_url)
-            and "\\" not in base_url
-        )
+        valid_server = _valid_mastodon_origin(base_url)
 
         valid_callback = (
             bool(callback.hostname)

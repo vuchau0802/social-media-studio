@@ -7,7 +7,6 @@ from app.config import load_mastodon_oauth_settings
 from app.publishers.errors import ConfigurationError
 from app.repositories.accounts import AccountLifecycleConflict, list_accounts
 from app.repositories.revocation_retries import RevocationRetryBlocked, resume_account_revocation
-from app.security.oauth import callback_origin
 from app.services.account_revocation import (
     AccountRevocationError,
     revoke_connected_account,
@@ -48,7 +47,7 @@ def disconnect_account(
             "OAuth configuration is unavailable.",
         ) from None
 
-    if request.headers.get("origin") != callback_origin(settings.redirect_uri):
+    if request.headers.get("origin") != str(request.base_url).rstrip("/"):
         raise _disconnect_error(
             403,
             "Disconnect from the configured dashboard origin.",
@@ -88,7 +87,7 @@ def resume_revocation(request: Request, account_id: int = Path(gt=0)):
         settings = load_mastodon_oauth_settings()
     except ConfigurationError:
         raise _disconnect_error(503, "OAuth configuration is unavailable.") from None
-    if request.headers.get("origin") != callback_origin(settings.redirect_uri):
+    if request.headers.get("origin") != str(request.base_url).rstrip("/"):
         raise _disconnect_error(403, "Resume revocation from the configured dashboard origin.")
     try:
         result = resume_account_revocation(account_id)

@@ -71,6 +71,17 @@ class GeminiIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.usage(), [])
         self.assertEqual(list_variants(self.post_id), [])
 
+    async def test_paid_definite_rejection_releases_reservation_without_usage_metadata(self):
+        self.priced_report()
+        with patch("app.services.variants.load_generation_budget_micro_usd", return_value=200):
+            for status in (400, 401, 403, 404, 422, 429):
+                with self.subTest(status=status):
+                    response = await self.generate(lambda request: httpx.Response(status))
+                    self.assertGreaterEqual(response.status_code, 400)
+                    self.assertEqual(self.usage()[-1][1:], ("completed", 0))
+        self.assertEqual(len(self.requests), 6)
+        self.assertEqual(list_variants(self.post_id), [])
+
     def priced_report(self):
         self.billing.return_value = GeminiBillingSettings(
             "paid", 200, "gemini-2.5-flash-lite", 1_000_000, 200_000, 2_000_000,
@@ -314,7 +325,7 @@ class GeminiIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list_variants(self.post_id), [])
 
     async def test_storage_failure_does_not_report_saved(self):
-        with patch("app.services.variants.insert_variants", side_effect=RuntimeError("storage unavailable")):
+        with patch("app.repositories.generation_usage.insert_variants", side_effect=RuntimeError("storage unavailable")):
             with self.assertRaises(RuntimeError):
                 await self.generate(
                     lambda request: httpx.Response(200, json=response_body(CAPTIONS))

@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs
 
 import httpx
@@ -7,6 +8,14 @@ from app.publishers.mastodon import MastodonPublisher
 from app.publishers.errors import ConfigurationError, RetryablePublishError
 
 class MastodonPublisherTests(unittest.TestCase):
+    def test_publish_ignores_environment_proxies(self):
+        with patch("app.publishers.mastodon.httpx.Client", wraps=httpx.Client) as client:
+            publisher = MastodonPublisher("https://mastodon.example", "dummy-token", transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json={"id": "123", "url": "https://mastodon.example/@demo/123"}),
+            ))
+            publisher.publish("Approved text.", "proxy-test")
+        self.assertIs(client.call_args.kwargs["trust_env"], False)
+
     def test_publish_sends_credentials_text_and_stable_key(self):
         requests = []
 

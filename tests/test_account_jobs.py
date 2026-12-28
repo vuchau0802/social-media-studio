@@ -1,5 +1,6 @@
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,6 +16,7 @@ from app.repositories.history import list_publish_history
 from app.repositories.jobs import insert_job, list_jobs
 from app.security.token_cipher import TokenCipher
 from app.worker import run_once
+from app.repositories.worker import claim_due_job, mark_dispatch_started
 
 
 class AccountJobTests(unittest.TestCase):
@@ -62,6 +64,74 @@ class AccountJobTests(unittest.TestCase):
             "dummy-token",
             cipher=self.cipher,
         )
+
+    def test_different_slot_is_rejected_while_same_slot_is_idempotent(self):
+        first = insert_job(1, self.slot, account_id=self.account["id"])
+        repeated = insert_job(1, self.slot, account_id=self.account["id"])
+        self.assertEqual(first["idempotency_key"], repeated["idempotency_key"])
+        for status in ("pending", "processing", "published"):
+            with self.subTest(status=status):
+                with database.connect_db() as connection:
+                    with connection:
+                        connection.execute("UPDATE publish_jobs SET status = ?", (status,))
+                with self.assertRaisesRegex(RuntimeError, "already has"):
+                    insert_job(1, self.slot + "0", account_id=self.account["id"])
+        self.assertEqual(len(list_jobs()), 1)
+
+    def add_legacy_duplicate(self):
+        with database.connect_db() as connection:
+            with connection:
+                cursor = connection.execute(
+                    """INSERT INTO publish_jobs (variant_id, scheduled_at, platform, text, idempotency_key)
+                       VALUES (1, ?, 'mastodon', 'Approved text.', 'legacy-duplicate')""",
+                    ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),),
+                )
+                return cursor.lastrowid
+
+    def test_concurrent_different_slots_create_only_one_job(self):
+        def schedule(index):
+            slot = (datetime.now(timezone.utc) + timedelta(minutes=index + 1)).isoformat()
+            try:
+                return insert_job(1, slot, account_id=self.account["id"])
+            except RuntimeError:
+                return None
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            jobs = list(executor.map(schedule, range(8)))
+        self.assertEqual(sum(job is not None for job in jobs), 1)
+        self.assertEqual(len(list_jobs()), 1)
+
+    def test_published_variant_cannot_dispatch_a_legacy_duplicate(self):
+        insert_job(1, self.slot, account_id=self.account["id"])
+        publisher = Mock()
+        publisher.publish.return_value = PublishResult("123", "https://account.example/@demo/123")
+        with patch("app.worker.get_publisher", return_value=publisher):
+            self.assertTrue(run_once())
+        self.add_legacy_duplicate()
+        with patch("app.worker.get_publisher") as factory:
+            self.assertFalse(run_once())
+            factory.assert_not_called()
+        self.assertEqual(publisher.publish.call_count, 1)
+
+    def test_legacy_duplicate_cannot_be_claimed_while_first_job_is_owned(self):
+        insert_job(1, self.slot, account_id=self.account["id"])
+        duplicate = self.add_legacy_duplicate()
+        first = claim_due_job()
+        self.assertIsNone(claim_due_job())
+        self.assertTrue(mark_dispatch_started(first))
+        with database.connect_db() as connection:
+            self.assertEqual(connection.execute("SELECT status FROM publish_jobs WHERE id = ?", (duplicate,)).fetchone()[0], "needs_reconciliation")
+
+    def test_dispatch_guard_blocks_previously_claimed_duplicate(self):
+        insert_job(1, self.slot, account_id=self.account["id"])
+        duplicate = self.add_legacy_duplicate()
+        with patch("app.repositories.worker.has_conflicting_variant_job", return_value=False):
+            first = claim_due_job()
+            second = claim_due_job()
+        self.assertEqual(second["id"], duplicate)
+        self.assertTrue(mark_dispatch_started(first))
+        self.assertFalse(mark_dispatch_started(second))
+        with database.connect_db() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM publish_attempts WHERE dispatch_started_at IS NOT NULL").fetchone()[0], 1)
 
     def test_job_saves_account_and_exposes_its_id(self):
         job = insert_job(

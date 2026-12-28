@@ -20,7 +20,7 @@ Set `STUDIO_OPERATOR_USERNAME` and a unique 12–256 character `STUDIO_OPERATOR_
 docker compose up --build -d
 ```
 
-Open the [dashboard](http://127.0.0.1:8002/dashboard) or [API docs](http://127.0.0.1:8002/docs). API and worker share a persistent SQLite volume. `docker compose down` stops containers and preserves data. Rebuild after code changes; use `Ctrl+F5` to refresh browser assets.
+Open the [dashboard](http://127.0.0.1:8002/dashboard) or [API docs](http://127.0.0.1:8002/docs). Fresh installs use mock publishers, including Mastodon drafts. API and worker share a persistent SQLite volume. `docker compose down` preserves data. Rebuild after code changes; use `Ctrl+F5` to refresh browser assets.
 
 For local Python, from the cloned repository with `.env` configured:
 
@@ -50,7 +50,7 @@ Only approved variants can be scheduled; scheduled text is locked. URL ingestion
 
 ## Gemini captions
 
-Templates are the default. Configure Gemini in the ignored `.env`:
+Templates are the default. Gemini accepts articles up to 20,000 characters. Configure it in the ignored `.env`:
 
 ```dotenv
 CAPTION_GENERATOR=template
@@ -72,7 +72,9 @@ Remove-Item Env:CAPTION_GENERATOR
 
 `free` assumes your project uses the Free Tier. `paid` requires a positive reservation, sufficient article budget, and matching model/input/cached-input/output rates from [.env.example](.env.example). Budgets and rates use micro-USD; 1,000,000 micro-USD = USD 1. Per-million-token rates should match your [pricing tier](https://aistudio.google.com/docs/pricing).
 
-Reported tokens and stored rates determine cost estimates, including thinking and caching. Complete reports release unused reservations; incomplete reports remain reserved. Overruns are recorded in full. Estimates are not invoice charges or a guaranteed external spending cap; historical attempts are not repriced.
+Reported tokens and stored rates determine estimates, including thinking and caching. Complete reports and definite non-billable rejections release reservations; incomplete reports remain held. Overruns are recorded in full. Estimates are not invoice charges or an external spending cap.
+
+Abandoned pending attempts expire after 15 minutes when usage is read or generation starts. Unknown paid costs stay held. After stopping the application and checking provider billing, native installs can use `python -m scripts.reconcile_generation --usage-id ID --actual-micro-usd AMOUNT --reason "Billing evidence checked"`. For Docker, run the same command with `docker compose run --rm --no-deps api python -m scripts.reconcile_generation ...` after `docker compose stop`. Settlement is audited and preserves attempt limits.
 
 Each article allows 10 Gemini attempts by default, including failures across restarts. Limits return 429 before dispatch. Generation has no automatic retry or fallback. Missing token fields stay unknown; **saved** means validated captions were stored, independently of cost status.
 
@@ -88,7 +90,7 @@ MASTODON_REDIRECT_URI=http://127.0.0.1:8002/oauth/mastodon/callback
 PUBLISHER_MASTODON=mastodon
 ```
 
-Register the exact callback URI; its origin must match your dashboard. Use port 8000 for local Python. With local dependencies installed, generate the encryption key:
+Register the exact callback URI; its origin must match your dashboard. For local Python, change `MASTODON_REDIRECT_URI` in `.env` and the Mastodon application to `http://127.0.0.1:8000/oauth/mastodon/callback`. With local dependencies installed, generate the encryption key:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.generate_token_key
@@ -152,6 +154,6 @@ Optional Chromium workflow test (also run by Ubuntu CI):
 
 It starts an isolated server with temporary data and mock publishers, then checks creation, editing, fresh approval, scheduling, and the publication link. Playwright is in `requirements.txt`; Chromium is installed separately for browser tests.
 
-Local verification: **clean lint, 453 core tests, and 1 browser test passed**. CI covers lint, Windows/Ubuntu tests, the browser workflow, Docker startup, and log privacy. Failure paths and paid settlement use simulated providers. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
+Local verification: **clean lint, 481 core tests, and 1 browser test passed**. CI covers lint, Windows/Ubuntu tests, the browser workflow, Docker startup, and log privacy. Failure paths and paid settlement use simulated providers. [Verified OAuth-published post](https://techhub.social/@chautrongvu/117791745728305699).
 
 See [DESIGN.md](DESIGN.md) for implementation decisions and [BUILDLOG.md](BUILDLOG.md) for verification history.

@@ -37,8 +37,6 @@ def claim_revocation_retry(connection, account_id: int, now: datetime) -> str:
                 "UPDATE account_revocation_retries SET paused = 1, next_attempt_at = NULL, "
                 "lease_token = NULL, lease_expires_at = NULL WHERE account_id = ?", (account_id,),
             )
-            # Persist the pause even though the caller receives a policy error.
-            connection.commit()
             raise RevocationRetryBlocked("Revocation retry limit reached. Explicitly resume after checking the provider.")
         if state["next_attempt_at"] and datetime.fromisoformat(state["next_attempt_at"]) > now:
             delay = math.ceil((datetime.fromisoformat(state["next_attempt_at"]) - now).total_seconds())
@@ -80,7 +78,11 @@ def fail_revocation(revocation, *, failure_kind: str, permanent=False, delay=30)
                      AND accounts.encrypted_token = ?""",
                 (revocation.account_id, revocation.attempt_token, revocation.encrypted_token),
             ).fetchone()
-            if state is None or not state["lease_expires_at"] or datetime.fromisoformat(state["lease_expires_at"]) <= now:
+            if state is None or not state["lease_expires_at"]:
+                return False
+            # A late permanent rejection still pauses the matching claim. A
+            # replacement claim has a different token and cannot be changed.
+            if datetime.fromisoformat(state["lease_expires_at"]) <= now and not permanent:
                 return False
             next_at = None
             provider_not_before = None

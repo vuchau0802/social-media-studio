@@ -49,7 +49,10 @@ def _stop_processes(processes):
                     check=False,
                 )
             else:
-                os.killpg(process.pid, signal.SIGKILL)
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             process.wait(timeout=5)
 
 

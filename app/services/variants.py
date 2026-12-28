@@ -1,9 +1,9 @@
-from app.repositories.variants import find_variant, insert_variants, list_variants, update_variant_text
+from app.repositories.variants import find_variant, list_variants, update_variant_text
 from app.generator import generate_variants
 from app.services.caption_validation import validate_caption
 from app.config import load_generation_budget_micro_usd, load_generation_max_ai_attempts
 from app.config import load_gemini_billing_settings
-from app.repositories.generation_usage import reserve_generation, finish_generation
+from app.repositories.generation_usage import reserve_generation, finish_generation, save_generation
 from app.services.posts import require_post
 from app.generators.registry import get_caption_generator
 from app.generators.gemini import GeminiCaptionGenerator, GeminiGenerationError
@@ -79,7 +79,8 @@ def create_post_variants(post_id: int) -> list[dict]:
     except GeminiGenerationError as error:
         finish_generation(
             usage_id,
-            actual_micro_usd=None if error.uncertain else known_cost,
+            actual_micro_usd=None if error.uncertain else 0,
+            cost_excluded=not error.uncertain,
             token_usage=_generation_tokens(provider),
             usage_metadata=provider.last_usage if isinstance(provider, GeminiCaptionGenerator) else None,
             generation_outcome=error.generation_outcome,
@@ -88,6 +89,7 @@ def create_post_variants(post_id: int) -> list[dict]:
     except Exception:
         finish_generation(
             usage_id,
+            actual_micro_usd=known_cost,
             token_usage=_generation_tokens(provider),
             usage_metadata=provider.last_usage if isinstance(provider, GeminiCaptionGenerator) else None,
             generation_outcome="failed",
@@ -111,7 +113,12 @@ def create_post_variants(post_id: int) -> list[dict]:
             )
 
     try:
-        saved = insert_variants(post_id, drafts)
+        saved = save_generation(
+            usage_id, post_id, drafts,
+            actual_micro_usd=known_cost,
+            token_usage=_generation_tokens(provider),
+            usage_metadata=provider.last_usage if isinstance(provider, GeminiCaptionGenerator) else None,
+        )
     except Exception:
         finish_generation(
             usage_id,
@@ -121,13 +128,6 @@ def create_post_variants(post_id: int) -> list[dict]:
             generation_outcome="failed",
         )
         raise
-    finish_generation(
-        usage_id,
-        actual_micro_usd=known_cost,
-        token_usage=_generation_tokens(provider),
-        usage_metadata=provider.last_usage if isinstance(provider, GeminiCaptionGenerator) else None,
-        generation_outcome="saved",
-    )
     return saved
 
 

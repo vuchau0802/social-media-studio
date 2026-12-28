@@ -154,7 +154,8 @@ form button {
     overflow-y: auto;
 }
 
-#draft-message.error {
+#draft-message.error,
+#connection-message.error {
     color: #a32626;
 }
 

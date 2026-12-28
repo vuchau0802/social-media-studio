@@ -33,7 +33,7 @@ class DatabaseMigrationTests(unittest.TestCase):
 
     def test_fresh_database_records_baseline_version(self):
         database.init_db()
-        self.assertEqual(self.rows("SELECT version, name FROM schema_migrations"), [(1, "legacy_schema")])
+        self.assertEqual(self.rows("SELECT version, name FROM schema_migrations"), [(v, name) for v, name, _ in migrations.MIGRATIONS])
         self.assertEqual(self.rows("SELECT COUNT(*) FROM posts"), [(0,)])
 
     def test_legacy_unfinished_dispatch_migrates_conservatively(self):
@@ -70,7 +70,7 @@ class DatabaseMigrationTests(unittest.TestCase):
         self.assertEqual(self.rows("SELECT markdown, source_url FROM posts"), [("Original article", None)])
         self.assertEqual(self.rows("SELECT idempotency_key, status FROM publish_jobs"), [("legacy-key", "processing")])
         self.assertEqual(self.rows("SELECT dispatch_started_at, publication_excluded FROM publish_attempts"), [("2026-01-01T00:00:00+00:00", 0)])
-        self.assertEqual(self.rows("SELECT COUNT(*) FROM schema_migrations"), [(1,)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM schema_migrations"), [(len(migrations.MIGRATIONS),)])
 
     def test_current_unversioned_database_is_adopted_without_rewriting_data(self):
         database.init_db()
@@ -104,7 +104,7 @@ class DatabaseMigrationTests(unittest.TestCase):
         database.init_db()
         before = self.rows("SELECT * FROM schema_migrations")
         upgrade = Mock(side_effect=AssertionError("Baseline was replayed"))
-        with patch.object(migrations, "MIGRATIONS", ((1, "legacy_schema", upgrade),)):
+        with patch.object(migrations, "MIGRATIONS", tuple((v, name, upgrade) for v, name, _ in migrations.MIGRATIONS)):
             database.init_db()
             database.init_db()
         upgrade.assert_not_called()
@@ -117,11 +117,11 @@ class DatabaseMigrationTests(unittest.TestCase):
             connection.execute("CREATE TABLE migration_marker (value INTEGER NOT NULL)")
             connection.execute("INSERT INTO migration_marker VALUES (42)")
 
-        with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS + ((2, "test_marker", upgrade),)):
+        with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS + ((3, "test_marker", upgrade),)):
             database.init_db()
             database.init_db()
         self.assertEqual(self.rows("SELECT value FROM migration_marker"), [(42,)])
-        self.assertEqual(self.rows("SELECT version FROM schema_migrations ORDER BY version"), [(1,), (2,)])
+        self.assertEqual(self.rows("SELECT version FROM schema_migrations ORDER BY version"), [(1,), (2,), (3,)])
 
     def test_failed_migration_rolls_back_schema_and_ledger_then_can_retry(self):
         database.init_db()
@@ -134,11 +134,11 @@ class DatabaseMigrationTests(unittest.TestCase):
             if fail:
                 raise RuntimeError("Simulated migration failure")
 
-        with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS + ((2, "test_marker", upgrade),)):
+        with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS + ((3, "test_marker", upgrade),)):
             with self.assertRaises(RuntimeError):
                 database.init_db()
             self.assertEqual(self.rows("SELECT name FROM sqlite_master WHERE name = 'migration_marker'"), [])
-            self.assertEqual(self.rows("SELECT version FROM schema_migrations"), [(1,)])
+            self.assertEqual(self.rows("SELECT version FROM schema_migrations"), [(1,), (2,)])
             self.assertEqual(self.rows("SELECT markdown FROM posts"), [("Keep this article",)])
             fail = False
             database.init_db()
@@ -151,18 +151,18 @@ class DatabaseMigrationTests(unittest.TestCase):
             connection.execute("CREATE TABLE migration_marker (value INTEGER)")
             connection.execute("INSERT INTO migration_marker VALUES (42)")
 
-        with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS + ((2, "test_marker", upgrade),)):
+        with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS + ((3, "test_marker", upgrade),)):
             with ThreadPoolExecutor(max_workers=4) as executor:
                 list(executor.map(lambda _: database.init_db(), range(4)))
         self.assertEqual(self.rows("SELECT value FROM migration_marker"), [(42,)])
-        self.assertEqual(self.rows("SELECT COUNT(*) FROM schema_migrations WHERE version = 2"), [(1,)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM schema_migrations WHERE version = 3"), [(1,)])
 
     def test_unknown_versions_names_and_gaps_fail_closed(self):
         database.init_db()
         insert_post("Keep this article")
         upgrade = Mock(side_effect=AssertionError("Unexpected migration execution"))
-        with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS + ((2, "test_marker", upgrade),)):
-            for version, name in ((99, "future"), (1, "wrong_name"), (2, "test_marker")):
+        with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS + ((3, "test_marker", upgrade),)):
+            for version, name in ((99, "future"), (1, "wrong_name"), (3, "test_marker")):
                 with database.connect_db() as connection:
                     with connection:
                         connection.execute("DELETE FROM schema_migrations")

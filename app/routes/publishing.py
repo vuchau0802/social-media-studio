@@ -75,7 +75,7 @@ def get_publish_jobs(
     )
 
 @router.post("/publish-jobs/{job_id}/reconcile")
-def reconcile_publish_job(job_id: int, body: JobReconciliation):
+def reconcile_publish_job(body: JobReconciliation, job_id: int = Path(gt=0)):
     try:
         return reconcile_publication(
             job_id, body.resolution, body.provider_post_id,

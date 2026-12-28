@@ -30,16 +30,21 @@ def reconcile_publication(
         raise PublicationVerificationError("The job's Mastodon verification adapter is unavailable.", 503)
     if account is not None and publisher.base_url != account["server_url"].rstrip("/"):
         raise PublicationVerificationError("Verification server does not match the job's account.")
+    now = datetime.now(timezone.utc)
     receipt = publisher.verify_publication(
         provider_post_id, url, context["text"],
         expected_account_id=account["provider_account_id"] if account else None,
     )
-    now = datetime.now(timezone.utc)
     candidates = []
     for attempt in dispatched:
         try:
             started = datetime.fromisoformat(attempt["dispatch_started_at"])
-            finished = datetime.fromisoformat(attempt["finished_at"]) if attempt["finished_at"] else now
+            # Interrupted attempts may be finalized hours after the request.
+            # Publication must match the bounded dispatch interval, not recovery time.
+            if not attempt["finished_at"]:
+                continue
+            latest = started + timedelta(seconds=60)
+            finished = min(datetime.fromisoformat(attempt["finished_at"]), latest)
             if started.tzinfo is None or finished.tzinfo is None:
                 continue
             if started - timedelta(seconds=60) <= receipt.created_at <= finished + timedelta(seconds=60):

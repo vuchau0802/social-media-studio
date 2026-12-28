@@ -1,11 +1,13 @@
 from app.database import connect_db
+from contextlib import nullcontext
 
 
-def insert_variants(post_id: int, drafts: list[dict]) -> list[dict]:
+def insert_variants(post_id: int, drafts: list[dict], *, connection=None) -> list[dict]:
     saved = []
+    owns_transaction = connection is None
 
-    with connect_db() as connection:
-        with connection:
+    with connect_db() if owns_transaction else nullcontext(connection) as connection:
+        with connection if owns_transaction else nullcontext():
             for draft in drafts:
                 result = connection.execute(
                     """

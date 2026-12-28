@@ -10,7 +10,9 @@ from app.services.retry_policy import (
     next_retry_at,
 )
 from app.publishers.errors import ConfigurationError
-from app.repositories.publication_safety import has_unresolved_mastodon_dispatch
+from app.repositories.publication_safety import (
+    UNRESOLVED_MASTODON_DISPATCH_SQL, has_conflicting_variant_job, has_unresolved_mastodon_dispatch,
+)
 
 
 def _blocked_attempt_stats(connection, job_id: int, current_attempt_id: int = -1):
@@ -41,14 +43,9 @@ def claim_due_job(lease_seconds: int = 60) -> dict | None:
             # Paused jobs are not eligible for claiming, but unresolved real
             # dispatches must still be classified for provider reconciliation.
             ambiguous = connection.execute(
-                """UPDATE publish_jobs AS jobs SET status = 'needs_reconciliation'
+                f"""UPDATE publish_jobs AS jobs SET status = 'needs_reconciliation'
                    WHERE jobs.status = 'blocked_configuration'
-                     AND COALESCE((SELECT adapter FROM job_publishers WHERE job_id = jobs.id), jobs.platform) = 'mastodon'
-                     AND EXISTS (
-                         SELECT 1 FROM publish_attempts AS attempts
-                         WHERE attempts.job_id = jobs.id AND attempts.dispatch_started_at IS NOT NULL
-                           AND NOT (attempts.outcome = 'failed' AND attempts.publication_excluded = 1)
-                     )
+                     AND {UNRESOLVED_MASTODON_DISPATCH_SQL}
                    RETURNING id"""
             ).fetchall()
             for row in ambiguous:
@@ -95,6 +92,10 @@ def claim_due_job(lease_seconds: int = 60) -> dict | None:
             if job is None:
                 return None
 
+            if has_conflicting_variant_job(connection, job):
+                _quarantine_duplicate(connection, job["id"], now_text)
+                return None
+
             attempt_stats = connection.execute(
                 """
                 SELECT COUNT(*), MIN(started_at)
@@ -114,7 +115,7 @@ def claim_due_job(lease_seconds: int = 60) -> dict | None:
             if job["adapter"] == "mastodon" and has_unresolved_mastodon_dispatch(connection, job["id"]):
                 recovery_state = "needs_reconciliation"
                 limit_error = "Provider outcome unknown after dispatch. Reconcile before retrying."
-            elif (job["status"] == "blocked_configuration" or (job["status"] == "processing" and blocked_seen)) and (
+            elif (job["status"] == "blocked_configuration" or blocked_seen) and (
                 blocked_count >= MAX_ATTEMPTS or
                 (blocked_first is not None and now >= datetime.fromisoformat(blocked_first) + RETRY_WINDOW)
             ):
@@ -246,6 +247,7 @@ def finish_attempt(
         raise ValueError("Invalid failure state.")
     if failure_state == "needs_reconciliation" and retry_after_seconds is not None:
         raise ValueError("Ambiguous outcomes must be reconciled before retrying.")
+    safe_to_retry = safe_to_retry and failure_kind not in {"configuration", "infrastructure"}
 
     with connect_db() as connection:
         with connection:
@@ -286,7 +288,7 @@ def finish_attempt(
                         attempt_count=attempt_count,
                         requested_delay=retry_after_seconds,
                         now=now_datetime,
-                        safe_to_retry=False if failure_kind in {"configuration", "infrastructure"} else safe_to_retry,
+                        safe_to_retry=safe_to_retry,
                     )
                 except RetryLimitExceeded as limit:
                     error = f"{limit} {error}" if error else str(limit)
@@ -376,6 +378,9 @@ def mark_dispatch_started(job: dict) -> bool:
             now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
             if _owned_attempt(connection, job, now) is None:
                 return False
+            if has_conflicting_variant_job(connection, job):
+                _quarantine_duplicate(connection, job["id"], now)
+                return False
             account = connection.execute(
                 """
                 SELECT jobs.account_id, accounts.connection_status
@@ -400,3 +405,16 @@ def mark_dispatch_started(job: dict) -> bool:
                 (now, job["attempt_id"]),
             )
             return True
+
+
+def _quarantine_duplicate(connection, job_id: int, now: str):
+    connection.execute(
+        "UPDATE publish_jobs SET status = 'needs_reconciliation' WHERE id = ?", (job_id,),
+    )
+    connection.execute(
+        "UPDATE publish_attempts SET outcome = 'interrupted', finished_at = ?, "
+        "error = 'Another job exists for this variant. Review before publishing.' "
+        "WHERE job_id = ? AND outcome = 'started'", (now, job_id),
+    )
+    connection.execute("DELETE FROM job_leases WHERE job_id = ?", (job_id,))
+    connection.execute("DELETE FROM job_retry_state WHERE job_id = ?", (job_id,))

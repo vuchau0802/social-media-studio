@@ -1,11 +1,14 @@
 import json
 import sqlite3
 from dataclasses import asdict
+from contextlib import nullcontext
 
 from app.config import GeminiBillingSettings
 from app.database import begin_immediate, connect_db
 from app.generators.costs import calculate_gemini_cost
 from app.generators.gemini import GeminiTokenUsage
+from app.repositories.generation_recovery import recover_stale_generations
+from app.repositories.variants import insert_variants
 
 
 class GenerationBudgetExceeded(ValueError):
@@ -29,6 +32,7 @@ def generation_summary(
     ):
         raise ValueError("AI attempt limit must be an integer from 1 to 1000.")
 
+    recover_stale_generations(post_id)
     with connect_db() as connection:
         row = connection.execute(
             """
@@ -130,6 +134,7 @@ def reserve_generation(
     with connect_db() as connection:
         with connection:
             begin_immediate(connection)
+            recover_stale_generations(post_id, connection=connection)
             if connection.execute("SELECT id FROM posts WHERE id = ?", (post_id,)).fetchone() is None:
                 raise LookupError("Post not found.")
             if provider.startswith("gemini:"):
@@ -169,7 +174,13 @@ def finish_generation(
     token_usage: tuple[int | None, int | None, int | None] | None = None,
     generation_outcome: str = "unknown",
     usage_metadata: GeminiTokenUsage | None = None,
+    cost_excluded: bool = False,
+    connection=None,
 ) -> None:
+    if type(cost_excluded) is not bool:
+        raise ValueError("Invalid no-cost evidence.")
+    if cost_excluded and (actual_micro_usd != 0 or usage_metadata is not None or generation_outcome != "failed"):
+        raise ValueError("No-cost evidence requires a failed generation without a token report.")
     if generation_outcome not in {
         "unknown", "saved", "rejected", "truncated", "invalid_response", "failed"
     }:
@@ -212,9 +223,11 @@ def finish_generation(
 
     tokens = token_usage if token_usage is not None else (None, None, None)
 
-    with connect_db() as connection:
-        with connection:
-            begin_immediate(connection)
+    owns_transaction = connection is None
+    with connect_db() if owns_transaction else nullcontext(connection) as connection:
+        with connection if owns_transaction else nullcontext():
+            if owns_transaction:
+                begin_immediate(connection)
 
             row = connection.execute(
                 """
@@ -238,11 +251,12 @@ def finish_generation(
             stored_valid, snapshot, stored_basis = row[10:13]
             pricing = GeminiBillingSettings(**json.loads(snapshot)) if snapshot else None
             calculated = calculate_gemini_cost(pricing, usage_metadata) if pricing else None
-            if pricing is not None and pricing.mode == "paid":
+            if pricing is not None and pricing.mode == "paid" and not cost_excluded:
                 # A reported cost can exceed a badly configured reservation.
                 # Record it in full; the next budget check must see the overrun.
                 actual_micro_usd = calculated
             basis = (
+                "not_billed" if cost_excluded else
                 "token_estimate" if calculated is not None else
                 "unknown" if actual_micro_usd is None else
                 "free_tier" if pricing is not None and pricing.mode == "free" else "recorded"
@@ -300,6 +314,19 @@ def finish_generation(
                 ),
             )
 
+def save_generation(usage_id: int, post_id: int, drafts: list[dict], **accounting) -> list[dict]:
+    """Commit captions and final usage together; never expose a partial save."""
+    with connect_db() as connection:
+        with connection:
+            begin_immediate(connection)
+            row = connection.execute("SELECT post_id FROM generation_usage WHERE id = ?", (usage_id,)).fetchone()
+            if row is None or row[0] != post_id:
+                raise ValueError("Generation reservation does not match the article.")
+            saved = insert_variants(post_id, drafts, connection=connection)
+            finish_generation(usage_id, connection=connection, generation_outcome="saved", **accounting)
+            return saved
+
+
 def list_generation_usage(
     post_id: int,
     *,
@@ -310,6 +337,7 @@ def list_generation_usage(
         raise ValueError(
             "Limit must be 1–100 and offset must be non-negative."
         )
+    recover_stale_generations(post_id)
 
     columns = (
         "id", "provider", "status", "created_at", "finished_at",

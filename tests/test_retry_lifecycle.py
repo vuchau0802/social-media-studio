@@ -1,4 +1,5 @@
 import unittest
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,6 +21,7 @@ from app.repositories.jobs import insert_job, resume_blocked_job
 from app.repositories.posts import insert_post
 from app.repositories.revocation_retries import (
     RevocationRetryBlocked, fail_revocation, resume_account_revocation,
+    claim_revocation_retry,
 )
 from app.repositories.variants import insert_variants
 from app.repositories.worker import claim_due_job, finish_attempt, mark_dispatch_started
@@ -84,6 +86,24 @@ class LifecycleFixture:
 
 
 class ConfigurationRetryLifecycleTests(LifecycleFixture, unittest.TestCase):
+    def test_infrastructure_retry_cannot_persist_safe_window_bypass(self):
+        job = claim_due_job()
+        finish_attempt(job, "failed", retry_after_seconds=30, safe_to_retry=True, failure_kind="infrastructure")
+        self.assertEqual(self.row("SELECT safe_to_retry FROM job_retry_state")[0], 0)
+        self.execute("UPDATE publish_attempts SET started_at = ?", (self.past(31),))
+        self.due()
+        self.assertIsNone(claim_due_job())
+        self.assertEqual(self.row("SELECT status FROM publish_jobs")[0], "blocked_configuration")
+
+    def test_mock_reconciliation_cannot_override_no_publication_evidence(self):
+        job = claim_due_job()
+        self.assertTrue(mark_dispatch_started(job))
+        finish_attempt(job, "failed", publication_excluded=True)
+        from app.repositories.jobs import reconcile_job
+        with self.assertRaisesRegex(RuntimeError, "no-publication"):
+            reconcile_job(job["id"], "published", "123", "/mock-publications/123")
+        self.assertEqual(self.row("SELECT outcome FROM publish_attempts")[0], "failed")
+
     def test_five_failures_pause_persistently_without_growing_attempt_history(self):
         self.block_job()
         database.init_db()
@@ -188,6 +208,49 @@ class ConfigurationRetryLifecycleTests(LifecycleFixture, unittest.TestCase):
 
 
 class RevocationRetryLifecycleTests(LifecycleFixture, unittest.TestCase):
+    def test_account_update_failure_rolls_back_the_claim(self):
+        with database.connect_db() as connection:
+            with connection:
+                connection.execute("""CREATE TRIGGER reject_revocation BEFORE UPDATE OF connection_status
+                    ON connected_accounts BEGIN SELECT RAISE(ABORT, 'injected failure'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            begin_account_revocation(self.account["id"])
+        self.assertEqual(self.row("SELECT connection_status FROM connected_accounts")[0], "active")
+        self.assertEqual(self.row("SELECT COUNT(*) FROM account_revocation_retries")[0], 0)
+        self.assertEqual(self.row("SELECT COUNT(*) FROM account_revocation_attempts")[0], 0)
+
+    def test_limit_helper_never_commits_its_callers_transaction(self):
+        begin_account_revocation(self.account["id"])
+        self.execute("UPDATE account_revocation_retries SET attempts = 5, lease_expires_at = ?", (self.past(),))
+        with database.connect_db() as connection:
+            connection.row_factory = sqlite3.Row
+            with self.assertRaisesRegex(RuntimeError, "rollback"):
+                with connection:
+                    database.begin_immediate(connection)
+                    with self.assertRaises(RevocationRetryBlocked):
+                        claim_revocation_retry(connection, self.account["id"], datetime.now(timezone.utc))
+                    self.assertTrue(connection.in_transaction)
+                    raise RuntimeError("rollback")
+        self.assertEqual(self.row("SELECT paused FROM account_revocation_retries")[0], 0)
+        with self.assertRaises(RevocationRetryBlocked):
+            begin_account_revocation(self.account["id"])
+        self.assertEqual(self.row("SELECT paused FROM account_revocation_retries")[0], 1)
+
+    def test_late_permanent_failure_pauses_unreplaced_claim(self):
+        claim = begin_account_revocation(self.account["id"])
+        self.execute("UPDATE account_revocation_retries SET lease_expires_at = ?", (self.past(),))
+        self.assertTrue(fail_revocation(claim, failure_kind="provider_rejection", permanent=True))
+        self.assertEqual(self.row("SELECT paused, lease_token, lease_expires_at FROM account_revocation_retries"), (1, None, None))
+        with self.assertRaises(RevocationRetryBlocked):
+            begin_account_revocation(self.account["id"])
+
+    def test_late_permanent_failure_cannot_pause_a_replacement_claim(self):
+        first = begin_account_revocation(self.account["id"])
+        self.execute("UPDATE account_revocation_retries SET lease_expires_at = ?", (self.past(),))
+        current = begin_account_revocation(self.account["id"])
+        self.assertFalse(fail_revocation(first, failure_kind="provider_rejection", permanent=True))
+        self.assertEqual(self.row("SELECT paused, lease_token FROM account_revocation_retries"), (0, current.attempt_token))
+
     def test_explicit_resume_cannot_override_long_provider_cooldown(self):
         with self.assertRaises(AccountRevocationError):
             self.revoke(429, {"Retry-After": "7200"})
@@ -308,6 +371,11 @@ class RevocationRetryLifecycleTests(LifecycleFixture, unittest.TestCase):
 
 
 class RetryLifecycleHTTPTests(LifecycleFixture, unittest.IsolatedAsyncioTestCase):
+    async def test_reconciliation_requires_a_positive_job_id(self):
+        for job_id in (0, -1):
+            response = await self.client.post(f"/publish-jobs/{job_id}/reconcile", json={"resolution": "not_published"})
+            self.assertEqual(response.status_code, 422)
+
     async def asyncSetUp(self):
         self.client = httpx.AsyncClient(auth=TEST_AUTH, transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8002")
         self.addAsyncCleanup(self.client.aclose)
